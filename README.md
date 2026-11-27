@@ -6,12 +6,54 @@ A private WireGuard tunnel for you and a few friends. It is not a public VPN ser
 
 The look matches the rest of the Ghost family: dark, quiet, a mint glow when the tunnel is up.
 
+## Downloads
+
+Get the v1.0.0 apps and server bundle from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/tag/v1.0.0):
+
+- [Windows installer](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.0.0/GhostVPN-Setup-1.0.0.exe)
+- [Android app](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.0.0/GhostVPN-1.0.0.apk)
+- [Server bundle](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.0.0/ghostvpn-server.tar.gz)
+
+## Install
+
+### Windows
+
+1. Install [WireGuard for Windows](https://www.wireguard.com/install/) first. GhostVPN starts that tunnel. It does not replace it.
+2. Download `GhostVPN-Setup-1.0.0.exe` and open it.
+3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
+4. In the app, choose **Add a tunnel** and paste the invite you were sent.
+
+### Android
+
+1. Download `GhostVPN-1.0.0.apk` in Chrome.
+2. If Android asks, allow installs from the browser.
+3. Open the APK and install it.
+4. The first time you connect, Android asks for VPN permission. Allow it, then paste your invite.
+
+### Server
+
+The server is an OVH VPS in London (Ubuntu 26.04, user `ubuntu`). Copy `ghostvpn-server.tar.gz` onto it and run:
+
+```bash
+tar -xzf ghostvpn-server.tar.gz
+cd server
+sudo ./install.sh --host YOUR_OVH_IPV4
+```
+
+Passwords are written to `/opt/ghostvpn/secrets/credentials.txt`. Add a friend with:
+
+```bash
+sudo /opt/ghostvpn/ghostvpn-invite.sh create "Sam"
+```
+
+The rest of this README covers ordering the VPS, what the installer does, and how to build the apps yourself.
+
 ## What you need
 
 - An OVHcloud account. The machine this is written for is a **VPS-2** in **London (Erith)**: 4 vCores, 8 GB RAM, **Ubuntu 26.04**, x86_64. The login user OVH creates is `ubuntu`. The public IPv4 is the one OVH assigns. There is no cloud security list.
 - Your SSH key, added when you order the VPS.
 - For the PC app: [WireGuard for Windows](https://www.wireguard.com/install/), installed first. GhostVPN starts and stops that tunnel. It does not replace it.
-- For the phone: a Samsung Galaxy Z Fold5, or any phone running Android 8 or newer. The layout changes when the Fold is opened.
+- For the phone: any phone running Android 8 or newer. On a Samsung Galaxy Z Fold, the layout changes when the Fold is opened.
 
 Ubuntu 24.04 and 22.04 still work, including arm64, if you ever move the server. The steps below are the OVH one.
 
@@ -105,15 +147,9 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Install [WireGuard for Windows](https://www.wireguard.com/install/) first.
+Install [WireGuard for Windows](https://www.wireguard.com/install/) first, then download [GhostVPN-Setup-1.0.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.0.0/GhostVPN-Setup-1.0.0.exe) from the release.
 
-The installer is built by GitHub Actions on a Windows runner (unsigned, on purpose, so CI does not need a certificate):
-
-1. Open the Actions tab for this repo and the latest **CI** run.
-2. Download the **GhostVPN-windows** artifact.
-3. Run `GhostVPN-Setup-1.0.0.exe` (there is also an `.msi`).
-
-Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build.
+Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
 The app has one connect button, a ping, and a traffic counter. Add a tunnel with the invite, a QR image, or a `.conf` file. Settings has two switches:
 
@@ -125,6 +161,8 @@ The app has one connect button, a ping, and a traffic counter. Add a tunnel with
 ```
 
 Connect and disconnect call `wireguard.exe /installtunnelservice` and `/uninstalltunnelservice`. The tunnel name is `ghostvpn`.
+
+GitHub Actions also builds the installer on a Windows runner. Open the Actions tab, the latest **CI** run, and the **GhostVPN-windows** artifact if you want a newer unsigned build. There is also an `.msi` in that artifact.
 
 To build it yourself, on a Windows machine:
 
@@ -138,15 +176,11 @@ npm run pack:win
 
 ## 6. Android app
 
+Download [GhostVPN-1.0.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.0.0/GhostVPN-1.0.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
+
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 
 On a Fold, the cover screen is a single column. Open the phone (600dp or wider) and the connect button stays on the left while session stats, settings, or the invite form sit on the right.
-
-CI builds a debug-signed APK:
-
-1. Download the **GhostVPN-android-debug** artifact from the same Actions run.
-2. Copy `app-debug.apk` to the phone and open it, or `adb install app-debug.apk`.
-3. Allow install from this source if Android asks.
 
 The first connect asks Android for VPN permission. That dialog is the system, not GhostVPN.
 
@@ -154,6 +188,8 @@ The first connect asks Android for VPN permission. That dialog is the system, no
 - **Start when I sign in** is reliable once GhostVPN is the always-on VPN. A boot receiver also tries, and Android may ignore it unless that setting is on.
 
 Paste the invite, scan a QR code, or pick a `.conf` file. Tapping a `ghostvpn://` link opens the app.
+
+CI also builds a debug-signed APK. Download the **GhostVPN-android-debug** artifact from the same Actions run if you want a newer build, then copy `app-debug.apk` to the phone or run `adb install app-debug.apk`.
 
 To build it yourself:
 
