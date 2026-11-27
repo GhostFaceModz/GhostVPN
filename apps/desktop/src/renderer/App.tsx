@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import QRCode from "qrcode";
-import logoUrl from "../../../../design/logo.svg";
+import appIconUrl from "../../../../assets/brand/app-icon-1024.png";
+import connectedUrl from "../../../../assets/brand/ghost-connected.png";
+import disconnectedUrl from "../../../../assets/brand/ghost-disconnected.png";
+import masterUrl from "../../../../assets/brand/ghost-master.png";
+import splashUrl from "../../../../assets/brand/splash.png";
 import type { AppState } from "../shared/types";
 import { formatBytes, formatPing } from "../shared/wg";
 
@@ -142,15 +146,11 @@ export function App(): ReactElement {
     <div className="premium">
       {splash ? (
         <div className="splash">
-          <div>
-            <img src={logoUrl} alt="" />
-            <strong>GhostVPN</strong>
-            <p className="lede">A private tunnel</p>
-          </div>
+          <img src={splashUrl} alt="GhostVPN" />
         </div>
       ) : null}
       <nav className="rail" aria-label="Primary">
-        <img className="brand" src={logoUrl} alt="" />
+        <img className="brand" src={appIconUrl} alt="" />
         <Nav id="home" screen={screen} setScreen={setScreen} label="Home" icon={<IconHome />} />
         <Nav id="usage" screen={screen} setScreen={setScreen} label="Usage" icon={<IconUsage />} />
         <Nav id="gaming" screen={screen} setScreen={setScreen} label="Gaming" icon={<IconGame />} />
@@ -166,8 +166,10 @@ export function App(): ReactElement {
               <p className="kicker">{connected ? "Protected" : "Ready"}</p>
               <h1>{connected ? "You're in" : state.phase === "connecting" ? "Connecting" : "GhostVPN"}</h1>
               <div className="orb-wrap">
-                <button className={`orb${connected ? "" : " off"}${state.phase === "connecting" ? " busy" : ""}`} type="button" onClick={() => void toggle()} aria-label={connected ? "Disconnect" : "Connect"}>
-                  <Ghost />
+                <button className={`orb${connected ? " on" : " off"}${state.phase === "connecting" ? " busy" : ""}`} type="button" onClick={() => void toggle()} aria-label={connected ? "Disconnect" : "Connect"}>
+                  <span className="mint-glow" />
+                  <img className={`emblem${connected ? " show" : ""}`} src={connectedUrl} alt="" />
+                  <img className={`emblem${!connected ? " show" : ""}`} src={disconnectedUrl} alt="" />
                 </button>
                 <span className="halo" />
                 <span className="halo late" />
@@ -360,10 +362,10 @@ export function App(): ReactElement {
 
         {screen === "about" ? (
           <section className="stack">
-            <img className="brand" src={logoUrl} alt="" style={{ width: 88, height: 88 }} />
+            <img className="about-mark" src={masterUrl} alt="" />
             <div>
               <p className="kicker">About</p>
-              <h1>GhostVPN 1.2</h1>
+              <h1>GhostVPN 1.3</h1>
               <p className="lede">A private tunnel for you and a few friends. The protocol underneath is WireGuard. GhostVPN does not invent its own cryptography.</p>
               <p className="lede">{state.location}. {state.serverReady ? "This build is linked to the server." : "This build is still waiting for the server address."}</p>
             </div>
@@ -418,18 +420,6 @@ function Speed({ samples }: { samples: number[] }): ReactElement {
           <stop offset="100%" stopColor="#c4b5fd" />
         </linearGradient>
       </defs>
-    </svg>
-  );
-}
-
-function Ghost(): ReactElement {
-  return (
-    <svg className="ghost" viewBox="0 0 80 88" aria-hidden="true">
-      <path fill="currentColor" d="M6 48C6 24.4 20.6 8 40 8s34 16.4 34 40v16c0 8.2-6.8 11-11.4 5.6-3.4-4.2-8.8-4.2-12.2 0-3.6 4.4-9.4 4.4-13 0-3.4-4.2-8.8-4.2-12.2 0C12.8 75 6 72.2 6 64V48z" />
-      <circle cx="29" cy="44" r="5.2" fill="#14161f" />
-      <circle cx="51" cy="44" r="5.2" fill="#14161f" />
-      <circle cx="30.6" cy="42.2" r="1.4" fill="#ddd4ff" />
-      <circle cx="52.6" cy="42.2" r="1.4" fill="#ddd4ff" />
     </svg>
   );
 }

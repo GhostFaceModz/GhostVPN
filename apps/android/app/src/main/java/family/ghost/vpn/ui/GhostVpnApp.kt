@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,7 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,7 +55,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -335,23 +337,24 @@ private fun ConnectOrb(connected: Boolean, connecting: Boolean, onClick: () -> U
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(78.dp)) {
-            val body = if (connected) Color(0xFF10241E) else Cream
-            val eye = if (connected) Cream else Ink
-            val path = Path().apply {
-                moveTo(size.width * 0.22f, size.height * 0.58f)
-                cubicTo(size.width * 0.22f, size.height * 0.28f, size.width * 0.34f, size.height * 0.16f, size.width * 0.5f, size.height * 0.16f)
-                cubicTo(size.width * 0.66f, size.height * 0.16f, size.width * 0.78f, size.height * 0.28f, size.width * 0.78f, size.height * 0.58f)
-                lineTo(size.width * 0.78f, size.height * 0.82f)
-                cubicTo(size.width * 0.74f, size.height * 0.9f, size.width * 0.68f, size.height * 0.78f, size.width * 0.62f, size.height * 0.84f)
-                cubicTo(size.width * 0.56f, size.height * 0.9f, size.width * 0.5f, size.height * 0.76f, size.width * 0.44f, size.height * 0.84f)
-                cubicTo(size.width * 0.38f, size.height * 0.9f, size.width * 0.3f, size.height * 0.78f, size.width * 0.22f, size.height * 0.86f)
-                close()
-            }
-            drawPath(path, body)
-            drawCircle(eye, radius = size.minDimension * 0.045f, center = Offset(size.width * 0.4f, size.height * 0.5f))
-            drawCircle(eye, radius = size.minDimension * 0.045f, center = Offset(size.width * 0.6f, size.height * 0.5f))
-            if (!connected) drawCircle(Mint, radius = size.minDimension * 0.035f, center = Offset(size.width * 0.72f, size.height * 0.28f))
+        if (connecting) {
+            Box(
+                Modifier
+                    .size(120.dp)
+                    .graphicsLayer { alpha = glow }
+                    .background(
+                        Brush.radialGradient(listOf(Mint.copy(alpha = 0.85f), Color(0xFF7C6CF0).copy(alpha = 0.25f), Color.Transparent)),
+                        CircleShape,
+                    ),
+            )
+        }
+        Crossfade(targetState = connected, label = "emblem") { lit ->
+            Image(
+                painter = painterResource(if (lit) R.drawable.ghost_connected else R.drawable.ghost_disconnected),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(168.dp),
+            )
         }
     }
 }
@@ -411,7 +414,13 @@ private fun SettingsPane(
         SettingRow("Kill switch", "If the tunnel drops, block connections that aren't using it.", state.killSwitch, outfit, onKill)
         Spacer(Modifier.height(10.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(16.dp)) {
-            Text("About the tunnel", color = Cream, fontFamily = outfit, fontWeight = FontWeight.Medium)
+            Image(
+                painter = painterResource(R.drawable.ghost_master),
+                contentDescription = "GhostVPN",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(96.dp).padding(bottom = 8.dp),
+            )
+            Text("GhostVPN 1.3", color = Cream, fontFamily = outfit, fontWeight = FontWeight.Medium)
             Text(
                 "Under the hood this is the WireGuard protocol. GhostVPN does not invent its own cryptography.",
                 color = Mute,

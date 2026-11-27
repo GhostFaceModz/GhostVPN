@@ -2,15 +2,18 @@ package family.ghost.vpn.tile
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import family.ghost.vpn.MainActivity
+import family.ghost.vpn.R
 
 class GhostTile : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
             label = "GhostVPN"
+            icon = Icon.createWithResource(this@GhostTile, R.drawable.ic_stat_ghost)
             state = Tile.STATE_INACTIVE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) subtitle = "Tap to open"
             updateTile()

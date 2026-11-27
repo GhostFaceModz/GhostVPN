@@ -5,19 +5,30 @@
     android:layout_height="match_parent"
     android:background="#07080c"
     android:gravity="center_vertical"
-    android:orientation="vertical"
+    android:orientation="horizontal"
     android:padding="12dp">
-    <TextView
+    <ImageView
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:contentDescription="@string/app_name"
+        android:src="@drawable/widget_emblem" />
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="GhostVPN"
-        android:textColor="#9af7d9"
-        android:textSize="14sp"
-        android:textStyle="bold" />
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Tap to connect"
-        android:textColor="#f4f7fb"
-        android:textSize="12sp" />
+        android:layout_marginStart="10dp"
+        android:orientation="vertical">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="GhostVPN"
+            android:textColor="#9af7d9"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Tap to connect"
+            android:textColor="#f4f7fb"
+            android:textSize="12sp" />
+    </LinearLayout>
 </LinearLayout>

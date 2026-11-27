@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -294,9 +294,7 @@ function createWindow(): void {
     minHeight: 640,
     title: "GhostVPN",
     backgroundColor: "#07080d",
-    icon: fs.existsSync(path.join(process.resourcesPath, "tray.png"))
-      ? path.join(process.resourcesPath, "tray.png")
-      : path.resolve(__dirname, "../../../../design/brand/icon-512.png"),
+    icon: brandFile("app-icon.png", "app-icon-1024.png"),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -410,11 +408,20 @@ function currentNetwork(): Promise<string> {
   });
 }
 
+function brandFile(packagedName: string, sourceName: string): string {
+  const packaged = path.join(process.resourcesPath, packagedName);
+  if (fs.existsSync(packaged)) return packaged;
+  return path.resolve(__dirname, "../../../../assets/brand", sourceName);
+}
+
+function trayIcon(): Electron.NativeImage {
+  const factor = screen.getPrimaryDisplay().scaleFactor;
+  const size = factor >= 2 ? 48 : factor >= 1.5 ? 32 : factor >= 1.25 ? 24 : 16;
+  return nativeImage.createFromPath(brandFile(`icon-small-${size}.png`, `icon-small-${size}.png`));
+}
+
 function createTray(): void {
-  const iconPath = path.join(process.resourcesPath, "tray.png");
-  const fallback = path.resolve(__dirname, "../../../../design/brand/icon-192.png");
-  const image = nativeImage.createFromPath(fs.existsSync(iconPath) ? iconPath : fallback);
-  tray = new Tray(image.resize({ width: 18, height: 18 }));
+  tray = new Tray(trayIcon());
   const refresh = (): void => {
     tray?.setToolTip(phase === "connected" ? "GhostVPN · connected" : "GhostVPN");
     tray?.setContextMenu(

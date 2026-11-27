@@ -127,7 +127,7 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val notification = androidx.core.app.NotificationCompat.Builder(context, "ghostvpn")
-            .setSmallIcon(family.ghost.vpn.R.drawable.ic_launcher_foreground)
+            .setSmallIcon(family.ghost.vpn.R.drawable.ic_stat_ghost)
             .setContentTitle("GhostVPN")
             .setContentText("Connected · ${store.name}")
             .setOngoing(true)
