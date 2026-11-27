@@ -1,0 +1,226 @@
+package family.ghost.vpn.ui
+
+import android.app.Application
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.NotFoundException
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.wireguard.android.backend.Tunnel
+import family.ghost.vpn.data.InviteException
+import family.ghost.vpn.data.ProfileStore
+import family.ghost.vpn.data.redeemInvite
+import family.ghost.vpn.util.parseInvite
+import family.ghost.vpn.util.parseWgConfig
+import family.ghost.vpn.vpn.TunnelController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+enum class Phase { Idle, Connecting, Connected, Error }
+
+data class UiState(
+    val phase: Phase = Phase.Idle,
+    val name: String = "GhostVPN",
+    val endpoint: String = "",
+    val gateway: String = "",
+    val fullTunnel: Boolean = false,
+    val pingMs: Int? = null,
+    val rx: Long = 0,
+    val tx: Long = 0,
+    val killSwitch: Boolean = false,
+    val startOnBoot: Boolean = false,
+    val message: String? = null,
+    val hasProfile: Boolean = false,
+    val askKillSwitch: Boolean = false,
+    val askBoot: Boolean = false,
+)
+
+class GhostViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = ProfileStore(app)
+    private val controller = TunnelController.get(app)
+    private val _state = MutableStateFlow(readInitial())
+    val state: StateFlow<UiState> = _state
+
+    init {
+        controller.listener = { tunnelState ->
+            _state.update {
+                it.copy(phase = if (tunnelState == Tunnel.State.UP) Phase.Connected else Phase.Idle)
+            }
+        }
+        if (controller.state() == Tunnel.State.UP) {
+            _state.update { it.copy(phase = Phase.Connected) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val current = _state.value
+                if (current.phase == Phase.Connected) {
+                    val (rx, tx) = controller.transfer()
+                    val ping = ping(current.gateway)
+                    _state.update { it.copy(rx = rx, tx = tx, pingMs = ping, phase = Phase.Connected) }
+                }
+                delay(3000)
+            }
+        }
+    }
+
+    fun connect() {
+        val config = store.readConfig()
+        if (config == null) {
+            _state.update { it.copy(message = "Add a tunnel first. You'll need an invite.", phase = Phase.Error) }
+            return
+        }
+        _state.update { it.copy(phase = Phase.Connecting, message = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                controller.up(config)
+                _state.update { it.copy(phase = Phase.Connected, message = null) }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(phase = Phase.Error, message = error.message ?: "The tunnel didn't come up.")
+                }
+            }
+        }
+    }
+
+    fun disconnect() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                controller.down()
+                val holding = store.killSwitch
+                _state.update {
+                    it.copy(
+                        phase = Phase.Idle,
+                        pingMs = null,
+                        message = if (holding) {
+                            "Disconnected. If Block connections without VPN is on, the phone stays quiet until you connect again."
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update { it.copy(message = error.message ?: "Couldn't close the tunnel.", phase = Phase.Error) }
+            }
+        }
+    }
+
+    fun importText(text: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { importBlocking(text) }
+            _state.update { result }
+        }
+    }
+
+    fun importQr(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = decodeQr(uri)
+            if (text == null) {
+                _state.update { it.copy(message = "That image doesn't have a QR code GhostVPN can read.", phase = Phase.Error) }
+            } else {
+                importText(text)
+            }
+        }
+    }
+
+    fun setKillSwitch(enabled: Boolean) {
+        store.killSwitch = enabled
+        _state.update { it.copy(killSwitch = enabled, askKillSwitch = enabled) }
+    }
+
+    fun setStartOnBoot(enabled: Boolean) {
+        store.startOnBoot = enabled
+        _state.update { it.copy(startOnBoot = enabled, askBoot = enabled) }
+    }
+
+    fun dismissPrompts() {
+        _state.update { it.copy(askKillSwitch = false, askBoot = false, message = null, phase = if (it.phase == Phase.Error) Phase.Idle else it.phase) }
+    }
+
+    private fun readInitial(): UiState {
+        val summary = store.readConfig()?.let { parseWgConfig(it) }
+        return UiState(
+            name = store.name,
+            endpoint = summary?.endpoint.orEmpty(),
+            gateway = summary?.gateway.orEmpty(),
+            fullTunnel = summary?.fullTunnel == true,
+            killSwitch = store.killSwitch,
+            startOnBoot = store.startOnBoot,
+            hasProfile = summary?.valid == true,
+        )
+    }
+
+    private fun importBlocking(text: String): UiState {
+        return try {
+            val trimmed = text.trim()
+            val (config, name) = if (trimmed.contains("ghostvpn://", ignoreCase = true)) {
+                val invite = parseInvite(trimmed) ?: throw InviteException("That isn't a GhostVPN invite. Paste the whole link.")
+                redeemInvite(invite, Build.MODEL ?: "android")
+            } else {
+                trimmed to _state.value.name
+            }
+            val summary = parseWgConfig(config)
+            if (!summary.valid) throw InviteException("That file isn't a WireGuard config GhostVPN can use.")
+            if (store.killSwitch && !summary.fullTunnel) {
+                throw InviteException("The kill switch needs a full tunnel (AllowedIPs 0.0.0.0/0).")
+            }
+            store.writeConfig(config, name)
+            _state.value.copy(
+                phase = if (_state.value.phase == Phase.Connected) Phase.Connected else Phase.Idle,
+                name = name,
+                endpoint = summary.endpoint,
+                gateway = summary.gateway,
+                fullTunnel = summary.fullTunnel,
+                hasProfile = true,
+                message = null,
+            )
+        } catch (error: Exception) {
+            val message = when (error) {
+                is InviteException -> error.message
+                is java.security.cert.CertificateException -> "This server's certificate doesn't match the invite. Don't continue."
+                else -> error.message ?: "That invite didn't work."
+            }
+            _state.value.copy(
+                message = message,
+                phase = if (_state.value.phase == Phase.Connected) Phase.Connected else Phase.Error,
+            )
+        }
+    }
+
+    private fun decodeQr(uri: Uri): String? {
+        val stream = getApplication<Application>().contentResolver.openInputStream(uri) ?: return null
+        val bitmap = stream.use { BitmapFactory.decodeStream(it) } ?: return null
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+        return try {
+            MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+        } catch (_: NotFoundException) {
+            null
+        }
+    }
+
+    private fun ping(host: String): Int? {
+        if (host.isBlank()) return null
+        return try {
+            val process = ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "1", host).start()
+            val finished = process.waitFor(2, TimeUnit.SECONDS)
+            if (!finished || process.exitValue() != 0) return null
+            val output = process.inputStream.bufferedReader().readText()
+            Regex("time[=<]([0-9.]+)").find(output)?.groupValues?.get(1)?.toFloat()?.toInt()
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

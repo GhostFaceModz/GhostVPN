@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import https from "node:https";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { certificatePin, requestPinned } from "../src/main/invite";
+import { formatBytes, gatewayFrom, parseInvite, parseWgConfig } from "../src/shared/wg";
+
+const SAMPLE = `[Interface]
+PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEE=
+Address = 10.8.0.2/24
+DNS = 10.8.0.1
+
+[Peer]
+PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEI=
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = 203.0.113.10:51820
+PersistentKeepalive = 25
+`;
+
+test("parses an invite link out of a pasted message", () => {
+  const text = "hi sam\nghostvpn://import?host=vpn.example.com&port=8443&code=ABCD-EFGH-JKLM&pin=" + "ab".repeat(32);
+  const invite = parseInvite(text);
+  assert.ok(invite);
+  assert.equal(invite.host, "vpn.example.com");
+  assert.equal(invite.port, 8443);
+  assert.equal(invite.code, "ABCD-EFGH-JKLM");
+  assert.equal(parseInvite("not a link"), null);
+  assert.equal(parseInvite("ghostvpn://import?host=vpn.example.com&port=8443&code=nope&pin=aa"), null);
+});
+
+test("reads a wireguard config and the tunnel gateway", () => {
+  const parsed = parseWgConfig(SAMPLE);
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.gateway, "10.8.0.1");
+  assert.equal(parsed.endpointHost, "203.0.113.10");
+  assert.equal(parsed.endpointPort, 51820);
+  assert.equal(parsed.fullTunnel, true);
+  assert.equal(parsed.dns, "10.8.0.1");
+  assert.equal(gatewayFrom("10.8.0.2/24"), "10.8.0.1");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(null), "—");
+});
+
+test("refuses a server whose certificate pin does not match", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ghostvpn-"));
+  const key = path.join(dir, "key.pem");
+  const cert = path.join(dir, "cert.pem");
+  execFileSync("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-keyout",
+    key,
+    "-out",
+    cert,
+    "-days",
+    "1",
+    "-nodes",
+    "-subj",
+    "/CN=GhostVPN",
+    "-addext",
+    "subjectAltName=IP:127.0.0.1",
+  ]);
+  const der = path.join(dir, "cert.der");
+  execFileSync("openssl", ["x509", "-in", cert, "-outform", "DER", "-out", der]);
+  const pin = certificatePin(fs.readFileSync(der));
+  const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ config: SAMPLE, serverName: "GhostVPN London" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no port");
+  const invite = {
+    host: "127.0.0.1",
+    port: address.port,
+    code: "ABCD-EFGH-JKLM",
+    pin,
+  };
+  try {
+    const ok = await requestPinned(invite, "test");
+    assert.match(ok.config, /\[Interface\]/);
+    await assert.rejects(requestPinned({ ...invite, pin: "ab".repeat(32) }, "test"), /doesn't match/);
+  } finally {
+    server.close();
+  }
+});

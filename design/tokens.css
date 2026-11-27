@@ -1,0 +1,21 @@
+/* GhostVPN design tokens. Desktop, Android, and the mockups all use these values. */
+:root {
+  --ink: #08090d;
+  --ink-2: #101218;
+  --card: #171a22;
+  --card-2: #1e2230;
+  --line: rgba(246, 243, 236, 0.08);
+  --line-strong: rgba(246, 243, 236, 0.16);
+  --cream: #f6f3ec;
+  --mute: #9b97a6;
+  --faint: #6e6a78;
+  --mint: #9af7d9;
+  --mint-deep: #17352d;
+  --peri: #a8b0ff;
+  --danger: #ffb4b4;
+  --warn: #f2c97e;
+  --shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+  --radius: 28px;
+  --font: "Outfit", "Segoe UI", sans-serif;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

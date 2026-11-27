@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  server:
+    name: Server scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and test inside Ubuntu
+        run: |
+          docker build -t ghostvpn-server-test -f server/tests/Dockerfile .
+          docker run --rm -v "$PWD":/work -w /work ghostvpn-server-test
+
+  desktop:
+    name: Desktop app (typecheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Test and build the renderer
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Build unsigned exe and msi
+        working-directory: apps/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          npm ci
+          npm run pack:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhostVPN-windows
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.msi
+          if-no-files-found: error
+
+  android:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses >/dev/null || true
+      - name: Assemble debug APK
+        working-directory: apps/android
+        run: chmod +x ./gradlew && ./gradlew assembleDebug testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhostVPN-android-debug
+          path: apps/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  design:
+    name: Design mockups
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhostVPN-mockups
+          path: |
+            design/mockups/png/*.png
+            design/brand/*.png
+            design/logo.svg
+          if-no-files-found: error

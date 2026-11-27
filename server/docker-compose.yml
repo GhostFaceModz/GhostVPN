@@ -1,0 +1,124 @@
+# GhostVPN stack. Image tags are multi-arch (arm64 and amd64).
+# Secrets live in ./secrets and .env, written by install.sh. This file is safe to commit.
+
+name: ghostvpn
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  wg-easy:
+    image: ghcr.io/wg-easy/wg-easy:15
+    container_name: wg-easy
+    env_file:
+      - ./secrets/wg-easy.env
+    environment:
+      PORT: "51821"
+      INSECURE: "true"
+    volumes:
+      - etc_wireguard:/etc/wireguard
+      - /lib/modules:/lib/modules:ro
+    # Host ports. WireGuard listens on WG_PORT inside the container because
+    # INIT_PORT is the same value. 3000 is AdGuard's admin UI, bound to
+    # localhost only; AdGuard shares this container's network namespace.
+    ports:
+      - "${WG_PORT:-51820}:${WG_PORT:-51820}/udp"
+      - "127.0.0.1:${ADGUARD_UI_PORT:-3000}:3000"
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv6.conf.all.forwarding=1
+      - net.ipv6.conf.default.forwarding=1
+    restart: unless-stopped
+    logging: *logging
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    networks:
+      - ghost
+
+  adguardhome:
+    image: adguard/adguardhome:v0.107.57
+    container_name: ghostvpn-adguard
+    # Same netns as wg-easy, so DNS queries that arrive on wg0 (10.8.0.1:53)
+    # are answered here. Port 53 is not published to the public internet.
+    network_mode: service:wg-easy
+    depends_on:
+      - wg-easy
+    volumes:
+      - ./adguard/conf:/opt/adguardhome/conf
+      - ./adguard/work:/opt/adguardhome/work
+    restart: unless-stopped
+    logging: *logging
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+
+  ghostvpn-api:
+    build: ./api
+    image: ghostvpn-api:local
+    container_name: ghostvpn-api
+    env_file:
+      - ./secrets/api.env
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      - ghost
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/v1/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: ghostvpn-caddy
+    depends_on:
+      - wg-easy
+      - ghostvpn-api
+    ports:
+      - "${UI_PORT:-51821}:51821/tcp"
+      - "${API_PORT:-8443}:8443/tcp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./secrets/server.crt:/certs/server.crt:ro
+      - ./secrets/server.key:/certs/server.key:ro
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      - ghost
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+
+  watchtower:
+    image: containrrr/watchtower:1.7.1
+    container_name: ghostvpn-watchtower
+    # 04:15 UTC every day. Only containers labelled enable=true are updated.
+    command: --cleanup --schedule "0 15 4 * * *" --label-enable
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+    logging: *logging
+    labels:
+      - com.centurylinklabs.watchtower.enable=false
+
+networks:
+  ghost:
+    name: ghostvpn
+
+volumes:
+  etc_wireguard:

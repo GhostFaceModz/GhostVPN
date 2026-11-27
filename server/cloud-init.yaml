@@ -1,0 +1,49 @@
+#cloud-config
+# GhostVPN bootstrap for a fresh Oracle Ubuntu VM (22.04 or 24.04, arm64 or amd64).
+#
+# Before you paste this into the instance's user-data, replace the two
+# REPLACE_... values. GHOSTVPN_HOST is the reserved public IP (or a DNS name
+# that points at it). GHOSTVPN_REPO is the git URL of this project.
+#
+# If the repo is private, skip cloud-init and follow the README: SSH in,
+# clone with your own key, and run server/install.sh.
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - openssl
+  - python3
+
+write_files:
+  - path: /root/ghostvpn-bootstrap.env
+    permissions: "0600"
+    content: |
+      GHOSTVPN_HOST=REPLACE_WITH_PUBLIC_IP_OR_DNS
+      GHOSTVPN_REPO=REPLACE_WITH_GIT_URL
+      GHOSTVPN_SERVER_NAME=GhostVPN London
+
+runcmd:
+  - |
+    set -eux
+    set -a
+    # shellcheck disable=SC1091
+    . /root/ghostvpn-bootstrap.env
+    set +a
+    if [ "$GHOSTVPN_HOST" = "REPLACE_WITH_PUBLIC_IP_OR_DNS" ]; then
+      echo "Set GHOSTVPN_HOST and GHOSTVPN_REPO in the user-data before launching." >&2
+      exit 1
+    fi
+    if [ "$GHOSTVPN_REPO" = "REPLACE_WITH_GIT_URL" ]; then
+      echo "Set GHOSTVPN_REPO in the user-data before launching." >&2
+      exit 1
+    fi
+    rm -rf /opt/ghostvpn-src
+    git clone "$GHOSTVPN_REPO" /opt/ghostvpn-src
+    bash /opt/ghostvpn-src/server/install.sh \
+      --host "$GHOSTVPN_HOST" \
+      --server-name "$GHOSTVPN_SERVER_NAME"
+    echo "GhostVPN cloud-init finished. Credentials: /opt/ghostvpn/secrets/credentials.txt"

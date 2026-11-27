@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Unit tests for the invite API. No Docker, no wg-easy."""
+
+from __future__ import annotations
+
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import app as api
+
+
+SAMPLE_CONF = """[Interface]
+PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEE=
+Address = 10.8.0.2/24
+DNS = 10.8.0.1
+
+[Peer]
+PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEI=
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = 203.0.113.10:51820
+PersistentKeepalive = 25
+"""
+
+
+class FakeWg:
+    def __init__(self) -> None:
+        self.created: list[str] = []
+        self.deleted: list[str] = []
+        self.fail_create = False
+        self.fail_config = False
+
+    def create(self, name: str) -> str:
+        if self.fail_create:
+            raise api.WgEasyError("wg-easy is down")
+        self.created.append(name)
+        return str(len(self.created))
+
+    def configuration(self, client_id: str) -> str:
+        if self.fail_config:
+            raise api.WgEasyError("no config")
+        return SAMPLE_CONF
+
+    def delete(self, client_id: str) -> None:
+        self.deleted.append(client_id)
+
+
+class InviteApiTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.settings = api.Settings(
+            wg_easy_url="http://wg-easy:51821",
+            wg_easy_username="ghost",
+            wg_easy_password="secret",
+            admin_token="admin-token",
+            public_host="203.0.113.10",
+            public_api_port=8443,
+            wg_port=51820,
+            server_name="GhostVPN London",
+            cert_sha256="ab" * 32,
+            data_path=Path(self.tmp.name) / "invites.json",
+        )
+        self.store = api.InviteStore(self.settings.data_path)
+        self.wg = FakeWg()
+        self.app = api.App(self.settings, self.store, self.wg, limiter=api.RateLimiter(limit=100))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def admin(self, method: str, path: str, body: bytes = b"") -> tuple[int, dict]:
+        return self.app.handle(method, path, {"Authorization": "Bearer admin-token"}, body, "127.0.0.1")
+
+    def test_health_and_unauthorized(self) -> None:
+        status, payload = self.app.handle("GET", "/v1/health", {}, b"", "1.1.1.1")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        status, payload = self.app.handle("GET", "/v1/admin/invites", {}, b"", "1.1.1.1")
+        self.assertEqual(status, 401)
+
+    def test_redeem_once_and_reject_reuse(self) -> None:
+        status, created = self.admin(
+            "POST",
+            "/v1/admin/invites",
+            b'{"label":"Sam phone","maxUses":1,"expiresInDays":7}',
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("ghostvpn://import?", created["invite"])
+        self.assertIn("pin=" + "ab" * 32, created["invite"])
+        code = created["code"]
+        status, redeemed = self.app.handle(
+            "POST",
+            "/v1/redeem",
+            {},
+            f'{{"code":"{code}","deviceName":"Pixel"}}'.encode(),
+            "203.0.113.50",
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("[Interface]", redeemed["config"])
+        self.assertEqual(redeemed["serverName"], "GhostVPN London")
+        self.assertEqual(self.wg.created, ["Sam-phone-Pixel"])
+        status, again = self.app.handle(
+            "POST",
+            "/v1/redeem",
+            {},
+            f'{{"code":"{code}","deviceName":"Pixel"}}'.encode(),
+            "203.0.113.50",
+        )
+        self.assertEqual(status, 410)
+        self.assertEqual(again["error"], "invite_used")
+
+    def test_failed_provision_does_not_consume(self) -> None:
+        _, created = self.admin("POST", "/v1/admin/invites", b'{"label":"Ada","maxUses":1}')
+        self.wg.fail_config = True
+        status, payload = self.app.handle(
+            "POST",
+            "/v1/redeem",
+            {},
+            f'{{"code":"{created["code"]}","deviceName":"laptop"}}'.encode(),
+            "10.0.0.8",
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(self.wg.deleted, ["1"])
+        self.wg.fail_config = False
+        status, payload = self.app.handle(
+            "POST",
+            "/v1/redeem",
+            {},
+            f'{{"code":"{created["code"]}","deviceName":"laptop"}}'.encode(),
+            "10.0.0.8",
+        )
+        self.assertEqual(status, 200, payload)
+
+    def test_bad_code_and_revoke(self) -> None:
+        status, payload = self.app.handle(
+            "POST", "/v1/redeem", {}, b'{"code":"NOPE"}', "10.0.0.9"
+        )
+        self.assertEqual(payload["error"], "invite_invalid")
+        _, created = self.admin("POST", "/v1/admin/invites", b'{"label":"Mo","maxUses":2,"expiresInDays":0}')
+        status, _ = self.admin("DELETE", f"/v1/admin/invites/{created['code']}")
+        self.assertEqual(status, 200)
+        status, payload = self.app.handle(
+            "POST",
+            "/v1/redeem",
+            {},
+            f'{{"code":"{created["code"]}"}}'.encode(),
+            "10.0.0.9",
+        )
+        self.assertEqual(payload["error"], "invite_invalid")
+
+    def test_rate_limit(self) -> None:
+        limited = api.App(self.settings, self.store, self.wg, limiter=api.RateLimiter(limit=2, window=60))
+        for _ in range(2):
+            limited.handle("POST", "/v1/redeem", {}, b'{"code":"AAAA-BBBB-CCCC"}', "9.9.9.9")
+        status, payload = limited.handle(
+            "POST", "/v1/redeem", {}, b'{"code":"AAAA-BBBB-CCCC"}', "9.9.9.9"
+        )
+        self.assertEqual(status, 429)
+
+    def test_http_server_health(self) -> None:
+        self.settings.listen = "127.0.0.1"
+        self.settings.listen_port = 0
+        handler = api.make_handler(self.app)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/health", timeout=3) as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn(b"ghostvpn-api", response.read())
+        finally:
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

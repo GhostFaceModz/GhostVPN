@@ -1,0 +1,22 @@
+# Public HTTPS for the dashboard and the invite API.
+# Certificates are the self-signed pair install.sh writes into ./secrets.
+{
+	auto_https off
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+:51821 {
+	tls /certs/server.crt /certs/server.key
+	reverse_proxy wg-easy:51821 {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+	}
+}
+
+:8443 {
+	tls /certs/server.crt /certs/server.key
+	reverse_proxy ghostvpn-api:8080
+}
