@@ -2,46 +2,63 @@
 
 A private WireGuard tunnel for you and a few friends. It is not a public VPN service. The server is a small Ubuntu VM you control. The Windows and Android apps are a friendly front door: one big connect button, and they drive the official WireGuard tunnel instead of inventing their own cryptography.
 
-The app connects automatically when you open it.
+The app connects automatically when you open it. The 1.2 client is a polished premium UI, with a new ghost logo, icon navigation, Ghost Mode on the home screen, a dedicated speed test, and separate gaming, invite QR, and admin screens.
 
-![Connected on Windows](docs/screenshots/desktop-home.png)
-
-The look matches the rest of the Ghost family: dark, quiet, a mint glow when the tunnel is up.
+![Home on Windows](docs/screenshots/desktop-home.png)
 
 ## Downloads
 
-Get **v1.1.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.1.0 links.
+Get **v1.2.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.2.0 links.
 
-- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.1.0.exe) · [v1.1.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.1.0/GhostVPN-Setup-1.1.0.exe)
-- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.1.0.apk) · [v1.1.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.1.0/GhostVPN-1.1.0.apk)
-- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.1.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.1.0/ghostvpn-server.tar.gz)
+- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.2.0.exe) · [v1.2.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.2.0/GhostVPN-Setup-1.2.0.exe)
+- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.2.0.apk) · [v1.2.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.2.0/GhostVPN-1.2.0.apk)
+- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.2.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.2.0/ghostvpn-server.tar.gz)
 
 ## Screenshots
 
-Windows: home, usage, and settings.
+Home, with Ghost Mode, the live speed graph, leak check, and the speed test on the home screen.
 
 ![Windows home](docs/screenshots/desktop-home.png)
+![Android home](docs/screenshots/phone-home.png)
+
+Gaming, with low-latency tuning and live regional pings.
+
+![Windows gaming](docs/screenshots/desktop-gaming.png)
+![Android gaming](docs/screenshots/phone-gaming.png)
+
+Invite, with a one-tap link and QR code the owner can revoke.
+
+![Windows invite](docs/screenshots/desktop-invite.png)
+![Android invite](docs/screenshots/phone-invite.png)
+
+Admin, for people on the tunnel — kick drops them now, block stops them coming back.
+
+![Windows admin](docs/screenshots/desktop-admin.png)
+![Android admin](docs/screenshots/phone-admin.png)
+
+Also in this release: usage, settings, about, and the splash with the new ghost logo.
+
 ![Windows usage](docs/screenshots/desktop-usage.png)
 ![Windows settings](docs/screenshots/desktop-settings.png)
-
-Android: home, usage, and settings.
-
-![Android home](docs/screenshots/phone-home.png)
+![Windows about](docs/screenshots/desktop-about.png)
+![Windows splash](docs/screenshots/desktop-splash.png)
 ![Android usage](docs/screenshots/phone-usage.png)
 ![Android settings](docs/screenshots/phone-settings.png)
+![Android about](docs/screenshots/phone-about.png)
+![Android splash](docs/screenshots/phone-splash.png)
 
 ## Install
 
 ### Windows
 
 1. Install [WireGuard for Windows](https://www.wireguard.com/install/) first. GhostVPN starts that tunnel. It does not replace it.
-2. Download `GhostVPN-Setup-1.1.0.exe` and open it.
+2. Download `GhostVPN-Setup-1.2.0.exe` and open it.
 3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
 4. The first time, add a tunnel with the invite you were sent if the app has not already enrolled. After that, the app connects automatically when you open it.
 
 ### Android
 
-1. Download `GhostVPN-1.1.0.apk` in Chrome.
+1. Download `GhostVPN-1.2.0.apk` in Chrome.
 2. If Android asks, allow installs from the browser.
 3. Open the APK and install it.
 4. The first time you connect, Android asks for VPN permission. Allow it, then paste your invite if the app has not already enrolled. After that, the app connects automatically when you open it.
@@ -163,7 +180,7 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Install [WireGuard for Windows](https://www.wireguard.com/install/) first, then download [GhostVPN-Setup-1.1.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.1.0.exe) from the release.
+Install [WireGuard for Windows](https://www.wireguard.com/install/) first, then download [GhostVPN-Setup-1.2.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.2.0.exe) from the release.
 
 Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
@@ -192,7 +209,7 @@ npm run pack:win
 
 ## 6. Android app
 
-Download [GhostVPN-1.1.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.1.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
+Download [GhostVPN-1.2.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.2.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
 
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 
