@@ -405,15 +405,15 @@ private fun SettingsPane(
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("Settings", color = Cream, fontFamily = outfit, fontWeight = FontWeight.Medium, fontSize = 28.sp)
-        Text("Small switches. The tunnel itself is still WireGuard.", color = Mute, fontFamily = outfit, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+        Text("Ghost Mode, auto-connect, and the quiet switches.", color = Mute, fontFamily = outfit, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
         SettingRow("Start when I sign in", "Opens the tunnel after you unlock the phone, once Always-on VPN is set.", state.startOnBoot, outfit, onBoot)
         Spacer(Modifier.height(10.dp))
         SettingRow("Kill switch", "If the tunnel drops, block connections that aren't using it.", state.killSwitch, outfit, onKill)
         Spacer(Modifier.height(10.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(16.dp)) {
-            Text("Official WireGuard", color = Cream, fontFamily = outfit, fontWeight = FontWeight.Medium)
+            Text("About the tunnel", color = Cream, fontFamily = outfit, fontWeight = FontWeight.Medium)
             Text(
-                "GhostVPN uses the WireGuard tunnel library. It doesn't invent its own cryptography.",
+                "Under the hood this is the WireGuard protocol. GhostVPN does not invent its own cryptography.",
                 color = Mute,
                 fontFamily = outfit,
                 fontSize = 13.sp,

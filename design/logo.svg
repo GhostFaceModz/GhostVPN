@@ -1,10 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="GhostVPN">
-  <rect width="128" height="128" rx="28" fill="#08090d"/>
-  <circle cx="64" cy="62" r="40" fill="#9af7d9" opacity="0.16"/>
-  <path fill="#f6f3ec" d="M40 74.5c0-16.8 8.2-30.5 24-30.5s24 13.7 24 30.5V96c0 2.2-2.2 3.4-3.8 2.2-2.2-1.6-4.4-2.4-6.7-1.2-2.2 1.2-4.2 1.8-6.5.4-2.2-1.4-4.4-2.2-6.8-.6-2.3 1.5-4.6 1.8-6.9.3-2.2-1.4-4.3-1.6-6.4-.2-1.7 1.1-3.9.7-3.9-1.6V74.5z"/>
-  <ellipse cx="55" cy="70" rx="3.4" ry="5.2" fill="#08090d"/>
-  <ellipse cx="73" cy="70" rx="3.4" ry="5.2" fill="#08090d"/>
-  <circle cx="56.1" cy="68.4" r="1.15" fill="#9af7d9"/>
-  <circle cx="74.1" cy="68.4" r="1.15" fill="#9af7d9"/>
-  <path d="M58.5 80.5c1.6 1.7 3.4 2.5 5.5 2.5s3.9-.8 5.5-2.5" fill="none" stroke="#08090d" stroke-width="1.6" stroke-linecap="round"/>
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#9af7d9" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#7c6cf0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#07080c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" x1="40" y1="36" x2="88" y2="100">
+      <stop offset="0%" stop-color="#f7fffb"/>
+      <stop offset="100%" stop-color="#d5fff1"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="32" fill="#07080c"/>
+  <circle cx="64" cy="62" r="46" fill="url(#glow)"/>
+  <path fill="url(#body)" d="M38 74.5C38 52.2 49.2 38 64 38s26 14.2 26 36.5V96c0 1.5-1.7 2.4-3 1.6L81.2 94c-1.5-.9-3.4-.2-4.3 1.3-1.1 1.8-3.7 1.8-4.8 0-1.1-1.8-3.7-1.8-4.8 0s-3.7 1.8-4.8 0c-.9-1.5-2.8-2.2-4.3-1.3L41 97.6c-1.3.8-3-.1-3-1.6V74.5z"/>
+  <rect x="52" y="62" width="5.2" height="12" rx="2.6" fill="#12141c"/>
+  <rect x="70.8" y="62" width="5.2" height="12" rx="2.6" fill="#12141c"/>
+  <circle cx="54.2" cy="65.2" r="1.15" fill="#9af7d9"/>
+  <circle cx="73" cy="65.2" r="1.15" fill="#9af7d9"/>
 </svg>

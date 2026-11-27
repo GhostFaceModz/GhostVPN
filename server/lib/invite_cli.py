@@ -88,6 +88,39 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_group_create(args: argparse.Namespace) -> int:
+    payload = request(
+        args.root,
+        "POST",
+        "/v1/admin/groups",
+        {"label": args.label, "maxDevices": args.devices},
+    )
+    print(payload.get("message", "Group code created."))
+    print()
+    print(f"Group code: {payload['code']}")
+    print("Bake this into ghostvpn.config.json and rebuild the apps.")
+    return 0
+
+
+def cmd_group_list(args: argparse.Namespace) -> int:
+    payload = request(args.root, "GET", "/v1/admin/groups")
+    groups = payload.get("groups", [])
+    if not groups:
+        print("No group codes yet.")
+        return 0
+    for item in groups:
+        state = "revoked" if item["revoked"] else f"{item['devices']}/{item['maxDevices']} devices"
+        print(f"{item['prefix']}…  {item['label']}  {state}")
+    return 0
+
+
+def cmd_group_revoke(args: argparse.Namespace) -> int:
+    payload = request(args.root, "DELETE", f"/v1/admin/groups/{args.code}")
+    revoked = payload["revoked"]
+    print(f"Revoked group {revoked['label']} ({revoked['prefix']}…). New devices can no longer enrol.")
+    return 0
+
+
 def cmd_revoke(args: argparse.Namespace) -> int:
     payload = request(args.root, "DELETE", f"/v1/admin/invites/{args.code}")
     revoked = payload["revoked"]
@@ -113,6 +146,18 @@ def main(argv: list[str] | None = None) -> int:
     revoke = sub.add_parser("revoke", help="delete an unused or live invite code")
     revoke.add_argument("code", help="full code or its 4-character prefix")
     revoke.set_defaults(func=cmd_revoke)
+
+    group = sub.add_parser("group", help="shared enrolment codes baked into the apps")
+    group_sub = group.add_subparsers(dest="group_command", required=True)
+    group_create = group_sub.add_parser("create")
+    group_create.add_argument("label")
+    group_create.add_argument("--devices", type=int, default=25)
+    group_create.set_defaults(func=cmd_group_create)
+    group_list = group_sub.add_parser("list")
+    group_list.set_defaults(func=cmd_group_list)
+    group_revoke = group_sub.add_parser("revoke")
+    group_revoke.add_argument("code")
+    group_revoke.set_defaults(func=cmd_group_revoke)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

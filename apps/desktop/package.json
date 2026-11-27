@@ -1,12 +1,12 @@
 {
   "name": "ghostvpn-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "GhostVPN for Windows. A friendly front door for the official WireGuard tunnel.",
   "author": "GhostVPN",
   "main": "dist/main/index.js",
   "scripts": {
-    "build": "tsc -p tsconfig.main.json && vite build",
+    "build": "node scripts/bake-config.mjs && tsc -p tsconfig.main.json && vite build",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/test/wg.test.js",
     "dev": "vite",
@@ -19,6 +19,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "jsqr": "1.4.0",
+    "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "tailwind-merge": "2.6.0"
@@ -53,18 +54,34 @@
       {
         "from": "resources/firewall.ps1",
         "to": "firewall.ps1"
+      },
+      {
+        "from": "../../design/brand/icon-192.png",
+        "to": "tray.png"
       }
     ],
     "protocols": [
       {
         "name": "GhostVPN invite",
-        "schemes": ["ghostvpn"]
+        "schemes": [
+          "ghostvpn"
+        ]
       }
     ],
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "msi", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "msi",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "build/icon.ico",
       "signAndEditExecutable": false

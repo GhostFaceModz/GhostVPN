@@ -67,6 +67,8 @@ services:
       - ./secrets/api.env
     volumes:
       - ./data:/data
+      # Same database wg-easy uses, so enrolment can install a device public key.
+      - etc_wireguard:/wireguard
     restart: unless-stopped
     logging: *logging
     networks:

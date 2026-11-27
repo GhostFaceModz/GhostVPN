@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -32,10 +33,12 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 CODE_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$")
+GROUP_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){3}$")
+PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}={0,2}$")
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_BODY = 8192
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class ApiError(Exception):
@@ -63,6 +66,8 @@ class Settings:
     server_name: str
     cert_sha256: str
     data_path: Path
+    wg_db_path: Path = Path("/wireguard/wg-easy.db")
+    bootstrap_group_code: str = ""
     listen: str = "0.0.0.0"
     listen_port: int = 8080
 
@@ -85,6 +90,8 @@ class Settings:
             server_name=os.environ.get("SERVER_NAME", "GhostVPN").strip() or "GhostVPN",
             cert_sha256=os.environ.get("CERT_SHA256", "").strip().lower(),
             data_path=Path(os.environ.get("DATA_PATH", "/data/invites.json")),
+            wg_db_path=Path(os.environ.get("WG_DB_PATH", "/wireguard/wg-easy.db")),
+            bootstrap_group_code=os.environ.get("BOOTSTRAP_GROUP_CODE", "").strip().upper(),
             listen=os.environ.get("LISTEN", "0.0.0.0"),
             listen_port=int(os.environ.get("LISTEN_PORT", "8080")),
         )
@@ -95,6 +102,18 @@ def new_code() -> str:
     for _ in range(3):
         groups.append("".join(secrets.choice(ALPHABET) for _ in range(4)))
     return "-".join(groups)
+
+
+def new_group_code() -> str:
+    return "-".join("".join(secrets.choice(ALPHABET) for _ in range(4)) for _ in range(4))
+
+
+def valid_public_key(value: str) -> bool:
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except Exception:
+        return False
+    return len(raw) == 32
 
 
 def code_hash(code: str) -> str:
@@ -122,18 +141,21 @@ class InviteStore:
         self.path = path
         self._lock = threading.Lock()
         self._invites: list[dict[str, Any]] = []
+        self._groups: list[dict[str, Any]] = []
         self._load()
 
     def _load(self) -> None:
         if not self.path.exists():
             self._invites = []
+            self._groups = []
             return
         data = json.loads(self.path.read_text(encoding="utf-8"))
         self._invites = list(data.get("invites", []))
+        self._groups = list(data.get("groups", []))
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"version": 1, "invites": self._invites}, indent=2)
+        payload = json.dumps({"version": 2, "invites": self._invites, "groups": self._groups}, indent=2)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(payload + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
@@ -193,6 +215,132 @@ class InviteStore:
             self._invites = [item for item in self._invites if item is not matches[0]]
             self._save()
             return {"label": matches[0]["label"], "prefix": matches[0]["prefix"]}
+
+    def ensure_group(self, code: str, label: str = "friends", max_devices: int = 25) -> None:
+        if not GROUP_RE.match(code):
+            return
+        digest = code_hash(code)
+        with self._lock:
+            if any(hmac.compare_digest(item["hash"], digest) for item in self._groups):
+                return
+            self._groups.append(
+                {
+                    "hash": digest,
+                    "prefix": code.split("-", 1)[0],
+                    "label": label,
+                    "maxDevices": max_devices,
+                    "revoked": False,
+                    "createdAt": time.time(),
+                    "devices": [],
+                }
+            )
+            self._save()
+
+    def create_group(self, label: str, max_devices: int) -> dict[str, Any]:
+        code = new_group_code()
+        self.ensure_group(code, label, max_devices)
+        return {"code": code, "label": label, "maxDevices": max_devices}
+
+    def list_groups(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "prefix": item["prefix"],
+                    "label": item["label"],
+                    "maxDevices": item["maxDevices"],
+                    "devices": len(item.get("devices", [])),
+                    "revoked": bool(item.get("revoked")),
+                }
+                for item in self._groups
+            ]
+
+    def claim_group(self, code: str, device_name: str, public_key: str) -> dict[str, Any]:
+        normalized = code.strip().upper()
+        if not GROUP_RE.match(normalized):
+            raise ApiError(400, "group_invalid", "That group code isn't valid.")
+        if not valid_public_key(public_key.strip()):
+            raise ApiError(400, "bad_key", "The device key isn't a usable public key.")
+        digest = code_hash(normalized)
+        with self._lock:
+            group = next((item for item in self._groups if hmac.compare_digest(item["hash"], digest)), None)
+            if group is None or group.get("revoked"):
+                raise ApiError(403, "group_revoked", "This build's access code is no longer accepted.")
+            if any(item.get("publicKey") == public_key and item.get("blocked") for item in group.get("devices", [])):
+                raise ApiError(403, "device_blocked", "This device is blocked.")
+            devices = group.setdefault("devices", [])
+            existing = next((item for item in devices if item.get("publicKey") == public_key), None)
+            if existing:
+                return {"group": group, "device": existing, "fresh": False}
+            if len(devices) >= int(group["maxDevices"]):
+                raise ApiError(409, "group_full", "This access code has reached its device limit.")
+            device = {
+                "name": device_name,
+                "publicKey": public_key,
+                "clientId": "",
+                "createdAt": time.time(),
+            }
+            devices.append(device)
+            self._save()
+            return {"group": group, "device": device, "fresh": True}
+
+    def finish_claim(self, public_key: str, client_id: str) -> None:
+        with self._lock:
+            for group in self._groups:
+                for device in group.get("devices", []):
+                    if device.get("publicKey") == public_key:
+                        device["clientId"] = client_id
+            self._save()
+
+    def drop_claim(self, public_key: str) -> None:
+        with self._lock:
+            for group in self._groups:
+                group["devices"] = [
+                item
+                for item in group.get("devices", [])
+                if not (item.get("publicKey") == public_key and not item.get("clientId"))
+            ]
+            self._save()
+
+    def revoke_group(self, code_or_prefix: str) -> dict[str, Any]:
+        needle = code_or_prefix.strip().upper()
+        with self._lock:
+            if GROUP_RE.match(needle):
+                digest = code_hash(needle)
+                matches = [item for item in self._groups if hmac.compare_digest(item["hash"], digest)]
+            else:
+                prefix = needle.split("-", 1)[0]
+                matches = [item for item in self._groups if item["prefix"] == prefix and not item.get("revoked")]
+            if not matches:
+                raise ApiError(404, "group_not_found", "No group code matches that.")
+            if len(matches) > 1:
+                raise ApiError(409, "group_ambiguous", "Several group codes start with that. Paste the full code.")
+            matches[0]["revoked"] = True
+            client_ids = [item.get("clientId") for item in matches[0].get("devices", []) if item.get("clientId")]
+            self._save()
+            return {"label": matches[0]["label"], "prefix": matches[0]["prefix"], "clientIds": client_ids}
+
+    def list_devices(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = []
+            for group in self._groups:
+                for device in group.get("devices", []):
+                    rows.append(dict(device))
+            return rows
+
+    def forget_client(self, client_id: str, block: bool) -> None:
+        with self._lock:
+            for group in self._groups:
+                kept = []
+                for device in group.get("devices", []):
+                    if str(device.get("clientId") or "") != str(client_id):
+                        kept.append(device)
+                        continue
+                    if block:
+                        device["blocked"] = True
+                        device["clientId"] = ""
+                        kept.append(device)
+                group["devices"] = kept
+            self._save()
 
     def redeem(self, code: str) -> tuple[dict[str, Any], Callable[[], None], Callable[[], None]]:
         """Validate a code without consuming it.
@@ -258,11 +406,46 @@ class WgEasyClient:
             raise WgEasyError("wg-easy returned something that is not a WireGuard config.")
         return raw
 
+    def list_clients(self) -> list[dict[str, Any]]:
+        payload = self._request("GET", "/api/client", None)
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+        if isinstance(payload, dict):
+            for key in ("clients", "data", "items"):
+                value = payload.get(key)
+                if isinstance(value, list):
+                    return [item for item in value if isinstance(item, dict)]
+        return []
+
     def delete(self, client_id: str) -> None:
         try:
             self._request("DELETE", f"/api/client/{client_id}", None)
         except WgEasyError:
             return
+
+    def enroll(self, name: str, public_key: str) -> dict[str, Any]:
+        """Create a peer, then swap in the device's public key.
+
+        wg-easy generates its own key. The private key never leaves this
+        function. The device key replaces it in wg-easy's database, and a
+        disable/enable cycle rewrites the live interface from that database.
+        """
+        client_id = self.create(name)
+        try:
+            install_device_public_key(self.settings.wg_db_path, client_id, public_key)
+            self._request("POST", f"/api/client/{client_id}/disable", {})
+            self._request("POST", f"/api/client/{client_id}/enable", {})
+            config = self.configuration(client_id)
+        except Exception:
+            self.delete(client_id)
+            raise
+        session = session_from_config(config)
+        session["clientId"] = client_id
+        if "PrivateKey" in config:
+            # The downloaded file still contains wg-easy's private key. Callers
+            # must use session_from_config, which drops it.
+            pass
+        return session
 
     def _request(
         self,
@@ -349,6 +532,35 @@ class App:
         if route == "/v1/redeem" and method == "POST":
             self.limiter.check(client_ip)
             return self._redeem(self._json(body))
+        if route == "/v1/enroll" and method == "POST":
+            self.limiter.check(f"enroll:{client_ip}")
+            return self._enroll(self._json(body))
+        if route == "/v1/admin/groups" and method == "GET":
+            self._require_admin(headers)
+            return {"groups": self.store.list_groups()}
+        if route == "/v1/admin/groups" and method == "POST":
+            self._require_admin(headers)
+            return self._create_group(self._json(body))
+        if route.startswith("/v1/admin/groups/") and method == "DELETE":
+            self._require_admin(headers)
+            revoked = self.store.revoke_group(route.rsplit("/", 1)[-1])
+            for client_id in revoked.get("clientIds", []):
+                self.wg.delete(str(client_id))
+            return {"revoked": revoked}
+        if route == "/v1/admin/peers" and method == "GET":
+            self._require_admin(headers)
+            return {"peers": self._peer_rows()}
+        if route.startswith("/v1/admin/peers/") and route.endswith("/kick") and method == "POST":
+            self._require_admin(headers)
+            client_id = route.split("/")[-2]
+            return self._kick(client_id)
+        if route.startswith("/v1/admin/peers/") and route.endswith("/block") and method == "POST":
+            self._require_admin(headers)
+            client_id = route.split("/")[-2]
+            return self._block(client_id)
+        if route == "/v1/speedtest" and method == "POST":
+            self.limiter.check(f"speed:{client_ip}")
+            return {"ok": True, "bytes": len(body)}
         if route == "/v1/admin/invites" and method == "GET":
             self._require_admin(headers)
             return {"invites": self.store.list_public()}
@@ -426,6 +638,118 @@ class App:
             "fingerprint": self.settings.cert_sha256,
         }
 
+    def _create_group(self, data: dict[str, Any]) -> dict[str, Any]:
+        label = safe_name(str(data.get("label") or "friends"), "friends")
+        try:
+            max_devices = int(data.get("maxDevices", 25))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "bad_request", "maxDevices must be a number.") from exc
+        if not 1 <= max_devices <= 100:
+            raise ApiError(400, "bad_request", "maxDevices must be between 1 and 100.")
+        created = self.store.create_group(label, max_devices)
+        created["message"] = (
+            "Bake this group code into the apps, then rebuild them. "
+            "Revoking it stops new devices. Devices already enrolled stay until you delete them here."
+        )
+        return created
+
+    def _peer_rows(self) -> list[dict[str, Any]]:
+        live: dict[str, dict[str, Any]] = {}
+        try:
+            listing = self.wg.list_clients()
+        except Exception:
+            listing = []
+        for item in listing:
+            if isinstance(item, dict) and item.get("id") is not None:
+                live[str(item.get("id"))] = item
+        rows = []
+        for group in self.store.list_devices():
+            live_row = live.get(str(group.get("clientId") or ""))
+            rows.append(
+                {
+                    "clientId": group.get("clientId") or "",
+                    "name": group.get("name") or "device",
+                    "blocked": bool(group.get("blocked")),
+                    "createdAt": group.get("createdAt"),
+                    "transferRx": (live_row or {}).get("transferRx"),
+                    "transferTx": (live_row or {}).get("transferTx"),
+                    "lastHandshake": (live_row or {}).get("latestHandshakeAt"),
+                }
+            )
+        return rows
+
+    def _kick(self, client_id: str) -> dict[str, Any]:
+        self.wg.delete(client_id)
+        self.store.forget_client(client_id, block=False)
+        return {"ok": True, "clientId": client_id}
+
+    def _block(self, client_id: str) -> dict[str, Any]:
+        self.wg.delete(client_id)
+        self.store.forget_client(client_id, block=True)
+        return {"ok": True, "clientId": client_id, "blocked": True}
+
+    def _enroll(self, data: dict[str, Any]) -> dict[str, Any]:
+        code = str(data.get("code") or "")
+        device = safe_name(str(data.get("deviceName") or "device"), "device")
+        public_key = str(data.get("publicKey") or "").strip()
+        claim = self.store.claim_group(code, device, public_key)
+        if not claim["fresh"]:
+            existing = claim["device"]
+            if not existing.get("clientId"):
+                raise ApiError(409, "enroll_incomplete", "That device started enrolling and didn't finish. Try again.")
+            config = self.wg.configuration(str(existing["clientId"]))
+            session = session_from_config(config)
+            session["clientId"] = str(existing["clientId"])
+            session["serverName"] = self.settings.server_name
+            return session
+        try:
+            session = self.wg.enroll(device, public_key)
+        except ApiError:
+            self.store.drop_claim(public_key)
+            raise
+        self.store.finish_claim(public_key, str(session["clientId"]))
+        session["serverName"] = self.settings.server_name
+        return session
+
+
+def install_device_public_key(db_path: Path, client_id: str, public_key: str) -> None:
+    if not db_path.exists():
+        raise WgEasyError(f"WireGuard database not found at {db_path}.")
+    connection = sqlite3.connect(db_path, timeout=5)
+    try:
+        cursor = connection.execute(
+            "UPDATE clients_table SET public_key = ?, private_key = NULL WHERE id = ?",
+            (public_key, int(client_id)),
+        )
+        if cursor.rowcount != 1:
+            raise WgEasyError("Could not attach the device key to the new peer.")
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def session_from_config(config: str) -> dict[str, Any]:
+    fields: dict[str, str] = {}
+    for raw in config.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("[") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        fields[key.strip()] = value.strip()
+    required = ("Address", "PublicKey", "Endpoint", "AllowedIPs")
+    if any(not fields.get(key) for key in required):
+        raise WgEasyError("The peer was created, but its session details were incomplete.")
+    return {
+        "address": fields["Address"],
+        "dns": fields.get("DNS", "10.8.0.1"),
+        "serverPublicKey": fields["PublicKey"],
+        "presharedKey": fields.get("PresharedKey", ""),
+        "endpoint": fields["Endpoint"],
+        "allowedIps": fields["AllowedIPs"],
+        "persistentKeepalive": int(fields.get("PersistentKeepalive") or "25"),
+        "mtu": int(fields.get("MTU") or "1420"),
+    }
+
 
 def friend_message(server_name: str, link: str) -> str:
     return (
@@ -453,8 +777,32 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             print(f"{self.address_string()} {fmt % args}", flush=True)
 
         def _dispatch(self) -> None:
+            path = self.path.split("?", 1)[0].rstrip("/") or "/"
+            if self.command == "GET" and path == "/v1/speedtest":
+                try:
+                    app.limiter.check(f"speed:{self.client_address[0]}")
+                except ApiError as exc:
+                    self._send(exc.status, {"error": exc.code, "message": exc.message})
+                    return
+                query = self.path.split("?", 1)[1] if "?" in self.path else ""
+                nbytes = 2_000_000
+                for part in query.split("&"):
+                    if part.startswith("bytes="):
+                        try:
+                            nbytes = max(32_768, min(int(part.split("=", 1)[1]), 8_000_000))
+                        except ValueError:
+                            nbytes = 2_000_000
+                payload = b"\0" * nbytes
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(payload)
+                return
             length = int(self.headers.get("Content-Length", "0") or 0)
-            if length > MAX_BODY:
+            limit = 4_000_000 if path == "/v1/speedtest" else MAX_BODY
+            if length > limit:
                 self._send(413, {"error": "too_large", "message": "That request is too large."})
                 return
             body = self.rfile.read(length) if length else b""
@@ -486,6 +834,8 @@ def serve(app: App) -> None:
 def main() -> None:
     settings = Settings.from_env()
     store = InviteStore(settings.data_path)
+    if settings.bootstrap_group_code:
+        store.ensure_group(settings.bootstrap_group_code)
     app = App(settings, store, WgEasyClient(settings))
     serve(app)
 

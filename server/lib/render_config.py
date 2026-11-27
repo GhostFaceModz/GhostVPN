@@ -189,6 +189,7 @@ def credentials_text(
     ui_password: str,
     adguard_password: str,
     api_token: str,
+    group_code: str,
     fingerprint_hex: str,
     server_name: str,
 ) -> str:
@@ -208,6 +209,12 @@ Compare the fingerprint with this one before you accept it:
 
 Invite API:  https://{host}:{api_port}
 Admin token: {api_token}
+
+Group code for the apps. Put this in ghostvpn.config.json as groupCode,
+with certPin set to the fingerprint below (no colons), then rebuild.
+Revoke it with: ghostvpn-invite.sh group revoke {group_code}
+
+  {group_code}
 
 AdGuard (ads and trackers), from the server itself or an SSH tunnel:
   ssh -L 3000:127.0.0.1:3000 ubuntu@{host}
@@ -258,6 +265,10 @@ def render(args: argparse.Namespace) -> dict[str, str]:
     api_token = "" if args.rotate else existing_api.get("ADMIN_TOKEN", "")
     if not api_token:
         api_token = secrets.token_hex(24)
+    group_code = "" if args.rotate else existing_api.get("BOOTSTRAP_GROUP_CODE", "")
+    if not group_code:
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        group_code = "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4))
     adguard_password_path = secrets_dir / "adguard.password"
     adguard_password = args.adguard_password or ""
     if not adguard_password and not args.rotate and adguard_password_path.exists():
@@ -314,6 +325,8 @@ def render(args: argparse.Namespace) -> dict[str, str]:
         "SERVER_NAME": args.server_name,
         "CERT_SHA256": pin,
         "DATA_PATH": "/data/invites.json",
+        "WG_DB_PATH": "/wireguard/wg-easy.db",
+        "BOOTSTRAP_GROUP_CODE": group_code,
         "LISTEN": "0.0.0.0",
         "LISTEN_PORT": "8080",
     }
@@ -335,6 +348,7 @@ def render(args: argparse.Namespace) -> dict[str, str]:
         ui_password=ui_password,
         adguard_password=adguard_password,
         api_token=api_token,
+        group_code=group_code,
         fingerprint_hex=pin,
         server_name=args.server_name,
     )

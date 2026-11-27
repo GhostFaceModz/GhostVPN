@@ -9,6 +9,7 @@ const api = {
   setKillSwitch: (enabled: boolean): Promise<AppState> => ipcRenderer.invoke("pref:kill", enabled),
   setStartOnBoot: (enabled: boolean): Promise<AppState> => ipcRenderer.invoke("pref:boot", enabled),
   openWireGuardDownload: (): Promise<void> => ipcRenderer.invoke("app:download-wireguard"),
+  command: (name: string, payload?: Record<string, unknown>): Promise<unknown> => ipcRenderer.invoke("cmd", name, payload),
   onState: (callback: (state: AppState) => void): (() => void) => {
     const listener = (_event: unknown, state: AppState): void => callback(state);
     ipcRenderer.on("state", listener);
