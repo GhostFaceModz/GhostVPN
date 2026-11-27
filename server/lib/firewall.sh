@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Open GhostVPN's ports in ufw and in iptables.
-#
-# Oracle's Ubuntu images often REJECT new connections near the top of INPUT,
-# and Docker has its own DOCKER-USER chain. This script feeds both, and it
-# can print the plan instead of applying it:
+# Open GhostVPN's ports on the Ubuntu firewall. An OVH VPS has no second
+# cloud firewall in front of this, so ufw and iptables are the whole story.
+# Some other images (Oracle Ubuntu) REJECT new connections near the top of
+# INPUT, and Docker has its own DOCKER-USER chain. Rules are inserted at the
+# top so they win in either case.
 #
 #   firewall.sh --print --wg-port 51820 --ui-port 51821 --api-port 8443
 #

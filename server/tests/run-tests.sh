@@ -27,6 +27,9 @@ test -s "${work}/prefix/api/app.py"
 test -s "${work}/prefix/secrets/server.crt"
 test -s "${work}/prefix/secrets/server.key"
 grep -q 'WG_HOST=203.0.113.10' "${work}/prefix/.env"
+grep -q '26.04' server/install.sh
+grep -q 'docker.sources' server/install.sh
+grep -q 'GHOSTVPN_REPO is optional' server/cloud-init.yaml
 grep -q '51820' "${work}/prefix/ORACLE-SECURITY-LIST.txt"
 grep -q '51821' "${work}/prefix/ORACLE-SECURITY-LIST.txt"
 grep -q '8443' "${work}/prefix/ORACLE-SECURITY-LIST.txt"

@@ -1,0 +1,24 @@
+GhostVPN server bundle
+======================
+
+This folder is enough. You do not need git.
+
+On the OVH VPS (Ubuntu 26.04, user ubuntu), from the unpacked bundle:
+
+  sudo ./install.sh --host YOUR_OVH_IPV4
+
+If you unpacked the whole repo instead of this folder:
+
+  sudo ./server/install.sh --host YOUR_OVH_IPV4
+
+The address is the public IPv4 OVH shows for the VPS, or a DNS name that
+points at it. OVH does not put a security list in front of the VM. The
+installer opens UDP 51820, TCP 51821, and TCP 8443 in ufw and iptables.
+
+Passwords and the certificate fingerprint land in:
+
+  /opt/ghostvpn/secrets/credentials.txt
+
+Add a friend:
+
+  sudo /opt/ghostvpn/ghostvpn-invite.sh create "Sam"

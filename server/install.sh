@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# GhostVPN one-command installer for Ubuntu 22.04 / 24.04 (amd64 or arm64).
+# GhostVPN one-command installer.
+#
+# Primary target: OVHcloud VPS, Ubuntu 26.04, amd64, user ubuntu.
+# Also runs on Ubuntu 24.04 and 22.04, amd64 or arm64. No git clone is required:
+# this script only reads files next to itself.
 #
 #   sudo ./install.sh --host 203.0.113.10
 #
@@ -106,24 +110,62 @@ install_packages() {
   apt-get install -y iptables-persistent
 }
 
-install_docker() {
-  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    systemctl enable --now docker
-    return 0
+docker_codename() {
+  local name
+  name="$(sed -n 's/^UBUNTU_CODENAME=//p' /etc/os-release | head -n 1)"
+  if [[ -z "$name" ]]; then
+    name="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | head -n 1)"
   fi
+  name="${name%\"}"
+  name="${name#\"}"
+  printf '%s' "$name"
+}
+
+install_docker_from_upstream() {
+  local arch="$1"
+  local codename="$2"
   install -m 0755 -d /etc/apt/keyrings
   if [[ ! -f /etc/apt/keyrings/docker.asc ]]; then
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
     chmod a+r /etc/apt/keyrings/docker.asc
   fi
+  # deb822 works on Ubuntu 22.04, 24.04, and 26.04 (resolute).
+  cat > /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: ${codename}
+Components: stable
+Architectures: ${arch}
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+  rm -f /etc/apt/sources.list.d/docker.list
+  if ! apt-get update; then
+    log "apt could not read Docker's repository for ${codename}"
+    return 1
+  fi
+  if ! apt-cache show docker-ce >/dev/null 2>&1; then
+    log "docker-ce is not published for Ubuntu ${codename} yet"
+    return 1
+  fi
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+}
+
+install_docker() {
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    systemctl enable --now docker
+    return 0
+  fi
   local arch codename
   arch="$(dpkg --print-architecture)"
-  codename="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)"
-  echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${codename} stable" \
-    > /etc/apt/sources.list.d/docker.list
-  apt-get update
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  codename="$(docker_codename)"
+  if ! install_docker_from_upstream "$arch" "$codename"; then
+    log "Using Ubuntu's docker.io packages instead of Docker's repository."
+    rm -f /etc/apt/sources.list.d/docker.sources /etc/apt/sources.list.d/docker.list
+    apt-get update
+    apt-get install -y docker.io docker-compose-v2
+  fi
   systemctl enable --now docker
+  docker compose version >/dev/null
 }
 
 configure_sysctl() {
@@ -204,15 +246,25 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 arch="$(dpkg --print-architecture)"
-log "installing on ${arch}. Docker images are pulled for this architecture."
-
 if [[ -r /etc/os-release ]]; then
   # shellcheck disable=SC1091
   . /etc/os-release
   case "${VERSION_ID:-}" in
-    22.04|24.04) ;;
-    *) log "this script is written for Ubuntu 22.04 and 24.04. Continuing anyway on ${VERSION_ID:-unknown}." ;;
+    26.04)
+      log "Ubuntu 26.04 (${VERSION_CODENAME:-resolute}) on ${arch}. This is the OVH VPS setup."
+      ;;
+    22.04|24.04)
+      log "Ubuntu ${VERSION_ID} on ${arch}. Supported. The usual host is Ubuntu 26.04 on an OVH VPS."
+      ;;
+    *)
+      log "Continuing on ${NAME:-Linux} ${VERSION_ID:-unknown} (${arch}). Written for Ubuntu 26.04, 24.04, and 22.04."
+      ;;
   esac
+else
+  log "installing on ${arch}"
+fi
+if [[ "$arch" != "amd64" ]]; then
+  log "An OVH VPS-2 is amd64. This machine is ${arch}. The container images are multi-arch, so the install continues."
 fi
 
 install_packages
@@ -247,8 +299,10 @@ fi
 echo
 sed -n '1,80p' "$PREFIX/secrets/credentials.txt"
 echo
-echo "Oracle still has its own firewall. Open the ports in the VCN security list"
-echo "if you have not already. The exact rules are in:"
+echo "ufw and iptables on this machine now allow UDP ${WG_PORT}, TCP ${UI_PORT}, and TCP ${API_PORT}."
+echo "An OVH VPS has no cloud security list. The OVH Network Firewall is off unless you turn it on."
+echo "If you turn it on, allow those same three ports there too."
+echo "On Oracle Cloud, also open the VCN security list described in:"
 echo "  ${PREFIX}/ORACLE-SECURITY-LIST.txt"
 echo
 echo "wg-easy only reads INIT_HOST the first time it creates its database."

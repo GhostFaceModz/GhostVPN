@@ -8,53 +8,54 @@ The look matches the rest of the Ghost family: dark, quiet, a mint glow when the
 
 ## What you need
 
-- An Oracle Cloud account, with the Always Free Ampere quota available in **UK South (London)**, region `uk-london-1`.
-- An SSH key.
+- An OVHcloud account. The machine this is written for is a **VPS-2** in **London (Erith)**: 4 vCores, 8 GB RAM, **Ubuntu 26.04**, x86_64. The login user OVH creates is `ubuntu`. The public IPv4 is the one OVH assigns. There is no cloud security list.
+- Your SSH key, added when you order the VPS.
 - For the PC app: [WireGuard for Windows](https://www.wireguard.com/install/), installed first. GhostVPN starts and stops that tunnel. It does not replace it.
 - For the phone: a Samsung Galaxy Z Fold5, or any phone running Android 8 or newer. The layout changes when the Fold is opened.
 
-You do not have a server IP yet. Every step that needs one is marked. Nothing here is hardcoded to a machine.
+Ubuntu 24.04 and 22.04 still work, including arm64, if you ever move the server. The steps below are the OVH one.
 
-## 1. Create the London VM
+You do not have the VPS address in this repo. Every step that needs it is marked.
 
-1. In the Oracle console, set the region to **UK South (London)**.
-2. Compute → Instances → Create instance.
-3. Image: **Ubuntu 24.04** (22.04 is fine too). Pick the **aarch64** build if you are using Ampere.
-4. Shape: **VM.Standard.A1.Flex** (Ampere). 1 OCPU and 6 GB of memory is enough. The same install works on an x86 shape if that is all you have.
-5. Networking: give it a public IPv4 address. Then go to Networking → IP Management → Reserved public IPs and reserve that address, so a reboot does not change it.
-6. Add your SSH public key.
-7. Create the instance and copy the public IP. That is the host you will pass to the installer.
+## 1. Create the London VPS
 
-You can paste `server/cloud-init.yaml` as the instance user-data if the git repo is reachable from the VM. Replace `GHOSTVPN_HOST` and `GHOSTVPN_REPO` first. If the repo is private, skip cloud-init and do the SSH steps below instead.
+1. OVHcloud control panel → VPS → order or reinstall.
+2. Location: **London, Erith**.
+3. Model: **VPS-2** (4 vCores, 8 GB).
+4. Image: **Ubuntu 26.04**.
+5. Add your SSH public key. OVH will create the user `ubuntu`.
+6. When the VPS is up, copy the public IPv4 from the OVH dashboard. That is the host you pass to the installer.
 
-## 2. Open Oracle's firewall
+OVH's Network Firewall is a separate product and is off unless you switch it on. Leave it off. The installer opens the ports on the VPS itself.
 
-Oracle has a second firewall in front of the VM, the VCN security list. The installer opens the ports on Ubuntu. You still have to open them here, or the packets never arrive.
+`server/cloud-init.yaml` is optional user-data. `GHOSTVPN_REPO` can stay empty. The normal path is the copy in the next step, which does not use git.
 
-Networking → Virtual cloud networks → your VCN → Security Lists → the list on this subnet → Add Ingress Rules. Leave them stateful.
+## 2. Copy the server onto the VPS and install it
 
-| Source | Protocol | Port | Why |
-| --- | --- | --- | --- |
-| `0.0.0.0/0` | UDP | **51820** | WireGuard |
-| `0.0.0.0/0` | TCP | **51821** | Dashboard. Narrow this to your home IP if you can. |
-| `0.0.0.0/0` | TCP | **8443** | Invite API the apps call |
-| `0.0.0.0/0` | TCP | **22** | SSH. Narrow this too. |
+From your own computer, with the bundle `ghostvpn-server.tar.gz`:
+
+```bash
+scp ghostvpn-server.tar.gz ubuntu@YOUR_OVH_IPV4:
+ssh ubuntu@YOUR_OVH_IPV4
+tar -xzf ghostvpn-server.tar.gz
+cd server
+sudo ./install.sh --host YOUR_OVH_IPV4
+```
+
+If you already have this whole project on the VPS, the same command is `sudo ./server/install.sh --host YOUR_OVH_IPV4`. Git is not required either way.
+
+The script sees Ubuntu 26.04 and amd64, installs Docker (Docker's `resolute` repository, or Ubuntu's `docker.io` if that repository is missing), turns on IP forwarding, and opens these ports in ufw and iptables:
+
+| Port | Protocol | Why |
+| --- | --- | --- |
+| **51820** | UDP | WireGuard |
+| **51821** | TCP | Dashboard. You can later limit this in ufw to your home IP. |
+| **8443** | TCP | Invite API the apps call |
+| **22** | TCP | SSH, so the installer does not lock you out |
 
 Do not open port 53 or port 3000. DNS and the AdGuard admin page stay off the public internet.
 
-If the VM has a public IPv6 address, add the same rules for `::/0`.
-
-## 3. Install the server
-
-SSH in, clone this repo, and run the installer with the public IP (or a DNS name that points at it):
-
-```bash
-git clone YOUR_GIT_URL
-cd YOUR_REPO
-sudo ./server/install.sh --host YOUR_PUBLIC_IP
-```
-
-The script detects arm64 or amd64, installs Docker, turns on IP forwarding, opens the ports in ufw and iptables (including the rules Oracle images bury under a REJECT), and starts five containers:
+It then starts five containers:
 
 - **wg-easy** — WireGuard plus the password-protected dashboard, where you add and remove friends and see QR codes.
 - **AdGuard Home** — ad and tracker blocking. It shares the WireGuard network, so clients use `10.8.0.1` as DNS and the queries never leave the tunnel until AdGuard talks to Cloudflare and Quad9 over HTTPS.
@@ -75,7 +76,7 @@ Dashboard: `https://YOUR_PUBLIC_IP:51821`
 AdGuard, from your laptop:
 
 ```bash
-ssh -L 3000:127.0.0.1:3000 ubuntu@YOUR_PUBLIC_IP
+ssh -L 3000:127.0.0.1:3000 ubuntu@YOUR_OVH_IPV4
 ```
 
 Then open `http://127.0.0.1:3000`. Same username, the AdGuard password from the credentials file.
@@ -168,11 +169,11 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`, signed with the debug ke
 - Connect and disconnect from the app. The button fills mint when the tunnel is up.
 - Ping is measured to the WireGuard gateway (`10.8.0.1` for a normal wg-easy network). Traffic numbers come from WireGuard itself.
 - DNS for everyone on the tunnel is AdGuard. Ads and common trackers are dropped there.
-- Images update themselves. After you change this repo's API, SSH in, `git pull`, and run `sudo ./server/install.sh --host YOUR_PUBLIC_IP` again. Existing passwords are kept. `--rotate` makes new ones and a new certificate, which invalidates old invite pins.
+- Images update themselves. After you change the invite API, copy a new bundle (or `git pull` if you cloned) and run `sudo ./install.sh --host YOUR_OVH_IPV4` again from that folder. Existing passwords are kept. `--rotate` makes new ones and a new certificate, which invalidates old invite pins.
 
 ## If something is quiet
 
-- Dashboard or app cannot connect: check the VCN security list and `sudo ufw status` on the VM. Both have to allow UDP 51820, TCP 51821, and TCP 8443.
+- Dashboard or app cannot connect: on the VPS run `sudo ufw status`. It has to allow UDP 51820, TCP 51821, and TCP 8443. If you turned on OVH's Network Firewall, allow the same ports there. An Oracle VM also needs the VCN rules in the optional section below.
 - `docker compose ps` in `/opt/ghostvpn` should show the containers up. `docker compose logs wg-easy` is the first place to look.
 - WireGuard module: `modprobe wireguard`. Ubuntu's arm64 and amd64 kernels include it. The installer loads it and asks for it on boot.
 - Invite fails in the app: the code may be used up or expired. Create a new one. If you regenerated the certificate, old links will not match and should not.
@@ -182,9 +183,13 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`, signed with the debug ke
 
 Nothing in the repo contains a live address. You fill these in when the VM exists:
 
-- `sudo ./server/install.sh --host YOUR_PUBLIC_IP` (or a DNS name)
-- `GHOSTVPN_HOST` and `GHOSTVPN_REPO` in `server/cloud-init.yaml`, if you use user-data
+- `sudo ./install.sh --host YOUR_OVH_IPV4` (or a DNS name that points at the VPS)
+- `GHOSTVPN_HOST` in `server/cloud-init.yaml`, only if you use user-data. `GHOSTVPN_REPO` stays empty unless you want the VM to clone
 - The WireGuard `Endpoint` inside each friend's config. The installer tells wg-easy that host on first boot, and the invite API copies it into the file the app saves.
+
+## Optional: Oracle Cloud instead
+
+The same installer runs on Ubuntu 22.04 or 24.04, arm64 or amd64. Oracle also has a VCN security list in front of the VM. After `install.sh`, open stateful ingress for UDP 51820, TCP 51821, TCP 8443, and TCP 22. The generated file `/opt/ghostvpn/ORACLE-SECURITY-LIST.txt` lists them. Oracle Ubuntu images sometimes REJECT traffic high up in iptables. The installer inserts its allows at the top of INPUT and in DOCKER-USER so those rules still match.
 
 Until that host exists, the apps can still import a `.conf` you create some other way, and the server scripts can be dry-run:
 
