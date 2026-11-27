@@ -293,7 +293,10 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 640,
     title: "GhostVPN",
-    backgroundColor: "#08090d",
+    backgroundColor: "#07080d",
+    icon: fs.existsSync(path.join(process.resourcesPath, "tray.png"))
+      ? path.join(process.resourcesPath, "tray.png")
+      : path.resolve(__dirname, "../../../../design/brand/icon-512.png"),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
