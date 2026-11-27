@@ -21,8 +21,24 @@ export function certificatePin(der: Buffer): string {
  * only because the invite's pin is checked against the leaf certificate.
  * A missing or mismatched pin still fails the connection.
  */
-export function requestPinned(invite: InviteLink, deviceName: string): Promise<{ config: string; serverName: string }> {
-  const body = JSON.stringify({ code: invite.code, deviceName });
+type PinnedOptions = {
+  path?: string;
+  method?: "GET" | "POST";
+  json?: unknown;
+  token?: string;
+  raw?: boolean;
+  maxBytes?: number;
+};
+
+export function requestPinned(
+  invite: InviteLink,
+  deviceName = "device",
+  options: PinnedOptions = {},
+): Promise<{ config: string; serverName: string; bytes?: number; [key: string]: unknown }> {
+  const method = options.method ?? "POST";
+  const bodyObject = options.json ?? (method === "POST" ? { code: invite.code, deviceName } : undefined);
+  const body = bodyObject === undefined ? "" : JSON.stringify(bodyObject);
+  const redeem = options.path === undefined && !options.raw;
   return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (error: Error): void => {
@@ -30,7 +46,7 @@ export function requestPinned(invite: InviteLink, deviceName: string): Promise<{
       settled = true;
       reject(error);
     };
-    const succeed = (value: { config: string; serverName: string }): void => {
+    const succeed = (value: { config: string; serverName: string; bytes?: number }): void => {
       if (settled) return;
       settled = true;
       resolve(value);
@@ -39,12 +55,12 @@ export function requestPinned(invite: InviteLink, deviceName: string): Promise<{
       {
         host: invite.host,
         port: invite.port,
-        path: "/v1/redeem",
-        method: "POST",
+        path: options.path ?? "/v1/redeem",
+        method,
         headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-          Accept: "application/json",
+          ...(body ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } : {}),
+          Accept: options.raw ? "application/octet-stream" : "application/json",
+          ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
         },
         rejectUnauthorized: false,
         servername: net.isIP(invite.host) ? undefined : invite.host,
@@ -64,14 +80,24 @@ export function requestPinned(invite: InviteLink, deviceName: string): Promise<{
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => {
           chunks.push(chunk);
-          if (chunks.reduce((sum, item) => sum + item.length, 0) > 65536) {
+          const max = options.maxBytes ?? (options.raw ? 9_000_000 : 65536);
+          if (chunks.reduce((sum, item) => sum + item.length, 0) > max) {
             req.destroy();
             fail(new InviteError("The server sent an unexpectedly large reply."));
           }
         });
         response.on("end", () => {
           if (settled) return;
-          const raw = Buffer.concat(chunks).toString("utf8");
+          const buffer = Buffer.concat(chunks);
+          if (options.raw) {
+            if ((response.statusCode ?? 500) >= 400) {
+              fail(new InviteError("The speed test didn't complete."));
+              return;
+            }
+            succeed({ config: "", serverName: "", bytes: buffer.length });
+            return;
+          }
+          const raw = buffer.toString("utf8");
           let payload: { config?: string; serverName?: string; message?: string };
           try {
             payload = JSON.parse(raw) as typeof payload;
@@ -79,11 +105,15 @@ export function requestPinned(invite: InviteLink, deviceName: string): Promise<{
             fail(new InviteError("The server's reply was not one GhostVPN understands."));
             return;
           }
-          if (response.statusCode !== 200 || !payload.config) {
+          if ((response.statusCode ?? 500) >= 400) {
+            fail(new InviteError(payload.message || "The server refused that request."));
+            return;
+          }
+          if (redeem && !payload.config) {
             fail(new InviteError(payload.message || "That invite didn't work. Ask for a fresh one."));
             return;
           }
-          succeed({ config: payload.config, serverName: payload.serverName || "GhostVPN" });
+          succeed({ config: payload.config || "", serverName: payload.serverName || "GhostVPN", ...payload });
         });
       },
     );
@@ -94,7 +124,7 @@ export function requestPinned(invite: InviteLink, deviceName: string): Promise<{
     req.on("error", (error) => {
       fail(error instanceof InviteError ? error : new InviteError(error.message || "Couldn't reach the GhostVPN server."));
     });
-    req.write(body);
+    if (body) req.write(body);
     req.end();
   });
 }

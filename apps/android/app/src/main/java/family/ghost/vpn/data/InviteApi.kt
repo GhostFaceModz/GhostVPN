@@ -21,7 +21,21 @@ class InviteException(message: String) : Exception(message)
  * The server certificate is private. The invite pin is the check: a mismatch
  * throws, and there is no path that accepts a certificate without that pin.
  */
+fun enrollDevice(host: String, port: Int, pin: String, code: String, publicKey: String, deviceName: String): JSONObject {
+    val json = postPinned(host, port, pin, "/v1/enroll", JSONObject().put("code", code).put("deviceName", deviceName).put("publicKey", publicKey))
+    if (!json.has("serverPublicKey")) throw InviteException(json.optString("message", "Enrolment didn't finish."))
+    return json
+}
+
 fun redeemInvite(invite: InviteLink, deviceName: String): Pair<String, String> {
+    return postPinned(invite.host, invite.port, invite.pin, "/v1/redeem", JSONObject().put("code", invite.code).put("deviceName", deviceName)).let { json ->
+        val config = json.optString("config")
+        if (!config.contains("[Interface]")) throw InviteException("The server didn't return a tunnel.")
+        config to json.optString("serverName", "GhostVPN")
+    }
+}
+
+private fun postPinned(host: String, port: Int, pin: String, path: String, payload: JSONObject): JSONObject {
     val trust = object : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
 
@@ -29,7 +43,7 @@ fun redeemInvite(invite: InviteLink, deviceName: String): Pair<String, String> {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("No certificate")
             val digest = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
             val hex = digest.joinToString("") { "%02x".format(it) }
-            if (!hex.equals(invite.pin, ignoreCase = true)) {
+            if (!hex.equals(pin, ignoreCase = true)) {
                 throw CertificateException("This server's certificate doesn't match the invite.")
             }
         }
@@ -43,13 +57,9 @@ fun redeemInvite(invite: InviteLink, deviceName: String): Pair<String, String> {
         .hostnameVerifier { _, _ -> true }
         .callTimeout(20, TimeUnit.SECONDS)
         .build()
-    val payload = JSONObject()
-        .put("code", invite.code)
-        .put("deviceName", deviceName)
-        .toString()
     val request = Request.Builder()
-        .url("https://${invite.host}:${invite.port}/v1/redeem")
-        .post(payload.toRequestBody("application/json".toMediaType()))
+        .url("https://$host:$port$path")
+        .post(payload.toString().toRequestBody("application/json".toMediaType()))
         .build()
     client.newCall(request).execute().use { response ->
         val raw = response.body?.string().orEmpty()
@@ -59,12 +69,8 @@ fun redeemInvite(invite: InviteLink, deviceName: String): Pair<String, String> {
             throw InviteException("The server's reply was not one GhostVPN understands.")
         }
         if (!response.isSuccessful) {
-            throw InviteException(json.optString("message", "That invite didn't work. Ask for a fresh one."))
+            throw InviteException(json.optString("message", "The server refused that request."))
         }
-        val config = json.optString("config")
-        if (!config.contains("[Interface]")) {
-            throw InviteException("The server didn't return a WireGuard config.")
-        }
-        return config to json.optString("serverName", "GhostVPN")
+        return json
     }
 }

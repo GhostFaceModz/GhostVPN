@@ -14,6 +14,8 @@ import com.google.zxing.common.HybridBinarizer
 import com.wireguard.android.backend.Tunnel
 import family.ghost.vpn.data.InviteException
 import family.ghost.vpn.data.ProfileStore
+import family.ghost.vpn.data.ProductConfig
+import family.ghost.vpn.data.enrollDevice
 import family.ghost.vpn.data.redeemInvite
 import family.ghost.vpn.util.parseInvite
 import family.ghost.vpn.util.parseWgConfig
@@ -76,22 +78,61 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect() {
-        val config = store.readConfig()
-        if (config == null) {
-            _state.update { it.copy(message = "Add a tunnel first. You'll need an invite.", phase = Phase.Error) }
-            return
-        }
         _state.update { it.copy(phase = Phase.Connecting, message = null) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val config = store.readConfig() ?: enrollFresh()
                 controller.up(config)
-                _state.update { it.copy(phase = Phase.Connected, message = null) }
+                notifyStatus(true)
+                _state.update { it.copy(phase = Phase.Connected, hasProfile = true, message = null, name = store.name) }
             } catch (error: Exception) {
                 _state.update {
                     it.copy(phase = Phase.Error, message = error.message ?: "The tunnel didn't come up.")
                 }
             }
         }
+    }
+
+    private fun enrollFresh(): String {
+        val config = ProductConfig.load(getApplication())
+        if (!config.ready) throw InviteException("This build is waiting for the London server.")
+        val keys = com.wireguard.crypto.KeyPair()
+        val session = enrollDevice(config.host, config.port, config.certPin, config.groupCode, keys.publicKey.toBase64(), android.os.Build.MODEL ?: "phone")
+        val dns = if (store.adBlock) session.optString("dns", "10.8.0.1") else "1.1.1.1"
+        val mtu = if (store.gamingMode) 1280 else session.optInt("mtu", 1420)
+        val text = buildString {
+            append("[Interface]\nPrivateKey = ").append(keys.privateKey.toBase64())
+            append("\nAddress = ").append(session.optString("address"))
+            append("\nDNS = ").append(dns)
+            append("\nMTU = ").append(mtu).append("\n\n[Peer]\nPublicKey = ")
+            append(session.optString("serverPublicKey"))
+            val psk = session.optString("presharedKey")
+            if (psk.isNotBlank()) append("\nPresharedKey = ").append(psk)
+            append("\nEndpoint = ").append(session.optString("endpoint"))
+            append("\nAllowedIPs = ").append(session.optString("allowedIps", "0.0.0.0/0, ::/0"))
+            append("\nPersistentKeepalive = ").append(session.optInt("persistentKeepalive", 25)).append('\n')
+        }
+        store.writeConfig(text, session.optString("serverName", config.serverName))
+        return text
+    }
+
+    private fun notifyStatus(up: Boolean) {
+        val context = getApplication<android.app.Application>()
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(android.app.NotificationChannel("ghostvpn", "GhostVPN", android.app.NotificationManager.IMPORTANCE_LOW))
+        }
+        if (!up) {
+            manager.cancel(7)
+            return
+        }
+        val notification = androidx.core.app.NotificationCompat.Builder(context, "ghostvpn")
+            .setSmallIcon(family.ghost.vpn.R.drawable.ic_launcher_foreground)
+            .setContentTitle("GhostVPN")
+            .setContentText("Connected · ${store.name}")
+            .setOngoing(true)
+            .build()
+        manager.notify(7, notification)
     }
 
     fun disconnect() {

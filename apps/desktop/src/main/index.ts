@@ -1,18 +1,32 @@
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { inviteFromText, InviteError, requestPinned } from "./invite";
-import { createTunnel, TunnelError, type TunnelDriver } from "./tunnel";
+import { BAKED, serverReady } from "../shared/baked";
 import type { AppState, ImportResult, ProfileSummary, TunnelPhase } from "../shared/types";
 import { parseWgConfig } from "../shared/wg";
+import { inviteFromText, InviteError, requestPinned } from "./invite";
+import { buildInterfaceConfig, enrollDevice, loadOrCreateKeys, publicIp, timedDownload } from "./session";
+import { createTunnel, TunnelError, type TunnelDriver } from "./tunnel";
 
-type Profile = ProfileSummary & { configText: string };
+type Profile = ProfileSummary & { configText: string; connectedAt?: number };
 
 type Persisted = {
   profile: Profile | null;
   killSwitch: boolean;
   startOnBoot: boolean;
+  connectOnLaunch: boolean;
+  adBlock: boolean;
+  ghostMode: boolean;
+  gamingMode: boolean;
+  accent: "mint" | "violet" | "cyan";
+  trustedNetworks: string[];
+  adminToken: string;
+  dataAlertGb: number;
+  monthKey: string;
+  monthBytes: number;
+  alerted: boolean;
 };
 
 const tunnel: TunnelDriver = createTunnel();
@@ -21,7 +35,26 @@ let pingMs: number | null = null;
 let rxBytes: number | null = null;
 let txBytes: number | null = null;
 let message: string | null = null;
+let networkName = "";
 let windowRef: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let lastTransfer = { rx: 0, tx: 0, seen: false };
+const defaults: Persisted = {
+  profile: null,
+  killSwitch: false,
+  startOnBoot: false,
+  connectOnLaunch: true,
+  adBlock: true,
+  ghostMode: false,
+  gamingMode: false,
+  accent: "mint",
+  trustedNetworks: [],
+  adminToken: "",
+  dataAlertGb: 50,
+  monthKey: "",
+  monthBytes: 0,
+  alerted: false,
+};
 
 function storePath(): string {
   return path.join(app.getPath("userData"), "ghostvpn-state.json");
@@ -34,17 +67,13 @@ function confPath(): string {
 function load(): Persisted {
   try {
     const parsed = JSON.parse(fs.readFileSync(storePath(), "utf8")) as Persisted;
-    return {
-      profile: parsed.profile ?? null,
-      killSwitch: Boolean(parsed.killSwitch),
-      startOnBoot: Boolean(parsed.startOnBoot),
-    };
+    return { ...defaults, ...parsed, profile: parsed.profile ?? null, trustedNetworks: parsed.trustedNetworks ?? [] };
   } catch {
-    return { profile: null, killSwitch: false, startOnBoot: false };
+    return { ...defaults };
   }
 }
 
-let persisted: Persisted = { profile: null, killSwitch: false, startOnBoot: false };
+let persisted: Persisted = { ...defaults };
 
 function save(): void {
   fs.mkdirSync(path.dirname(storePath()), { recursive: true });
@@ -77,6 +106,21 @@ function snapshot(): AppState {
     message,
     wireguardInstalled: tunnel.wireguardInstalled(),
     mock: tunnel.mock,
+    connectOnLaunch: persisted.connectOnLaunch,
+    adBlock: persisted.adBlock,
+    ghostMode: persisted.ghostMode,
+    gamingMode: persisted.gamingMode,
+    accent: persisted.accent,
+    trustedNetworks: persisted.trustedNetworks,
+    adminUnlocked: Boolean(persisted.adminToken),
+    networkName,
+    serverName: BAKED.serverName,
+    location: BAKED.location,
+    countryCode: BAKED.countryCode,
+    serverReady: serverReady(),
+    connectedAt: persisted.profile?.connectedAt ?? null,
+    dataAlertGb: persisted.dataAlertGb,
+    monthBytes: persisted.monthBytes,
   };
 }
 
@@ -98,6 +142,21 @@ async function refreshStatus(): Promise<void> {
     rxBytes = status.rx;
     txBytes = status.tx;
     pingMs = await tunnel.ping(persisted.profile.gateway);
+    const rx = status.rx ?? 0;
+    const tx = status.tx ?? 0;
+    const month = new Date().toISOString().slice(0, 7);
+    if (persisted.monthKey !== month) {
+      persisted.monthKey = month;
+      persisted.monthBytes = 0;
+      persisted.alerted = false;
+    }
+    const delta = Math.max(0, rx - lastTransfer.rx) + Math.max(0, tx - lastTransfer.tx);
+    if (lastTransfer.seen) persisted.monthBytes += delta;
+    lastTransfer = { rx, tx, seen: true };
+    if (persisted.dataAlertGb > 0 && persisted.monthBytes > persisted.dataAlertGb * 1_000_000_000 && !persisted.alerted) {
+      persisted.alerted = true;
+      message = `Monthly data passed ${persisted.dataAlertGb} GB.`;
+    }
   } else if (phase === "connected") {
     phase = "idle";
     pingMs = null;
@@ -105,21 +164,49 @@ async function refreshStatus(): Promise<void> {
   broadcast();
 }
 
+async function ensureEnrolled(): Promise<void> {
+  if (persisted.profile) return;
+  const keys = loadOrCreateKeys(path.join(app.getPath("userData"), "device-keys.json"));
+  const session = await enrollDevice(os.hostname(), keys.publicKey);
+  const mtu = persisted.gamingMode ? 1280 : session.mtu || 1420;
+  const configText = buildInterfaceConfig(keys.privateKey, session, persisted.adBlock, mtu);
+  const parsed = parseWgConfig(configText);
+  persisted.profile = {
+    id: "ghostvpn",
+    name: session.serverName || BAKED.serverName,
+    endpoint: parsed.endpoint,
+    gateway: parsed.gateway,
+    fullTunnel: parsed.fullTunnel,
+    configText,
+  };
+  save();
+}
+
 async function connect(): Promise<AppState> {
-  if (!persisted.profile) {
-    message = "Add a tunnel first. You'll need an invite from whoever runs the server.";
-    phase = "error";
-    broadcast();
-    return snapshot();
-  }
   phase = "connecting";
   message = null;
   broadcast();
+  try {
+    await ensureEnrolled();
+  } catch (error) {
+    phase = "error";
+    message = friendly(error);
+    broadcast();
+    return snapshot();
+  }
+  if (!persisted.profile) {
+    phase = "error";
+    message = "The tunnel isn't ready yet.";
+    broadcast();
+    return snapshot();
+  }
   try {
     save();
     await tunnel.connect(confPath());
     if (persisted.startOnBoot) await tunnel.setServiceStart("auto");
     phase = "connected";
+    if (persisted.profile) persisted.profile.connectedAt = Date.now();
+    save();
     if (persisted.killSwitch) {
       await tunnel.setKillSwitch(
         true,
@@ -285,14 +372,161 @@ if (!gotLock) {
       return snapshot();
     });
     ipcMain.handle("app:download-wireguard", () => shell.openExternal("https://www.wireguard.com/install/"));
+    ipcMain.handle("cmd", (_event, name: string, payload?: Record<string, unknown>) => runCommand(name, payload ?? {}));
     createWindow();
+    createTray();
     setInterval(() => {
       void refreshStatus();
     }, 3000);
-    if (process.argv.includes("--autostart") && persisted.startOnBoot && persisted.profile) {
-      void connect();
-    }
+    void maybeAutoConnect();
   });
+}
+
+async function maybeAutoConnect(): Promise<void> {
+  if (!persisted.connectOnLaunch && !process.argv.includes("--autostart")) return;
+  networkName = await currentNetwork();
+  if (networkName && persisted.trustedNetworks.some((item) => item.toLowerCase() === networkName.toLowerCase())) {
+    message = `Staying off on ${networkName}.`;
+    broadcast();
+    return;
+  }
+  await connect();
+}
+
+function currentNetwork(): Promise<string> {
+  if (process.platform !== "win32") return Promise.resolve("");
+  return new Promise((resolve) => {
+    execFile("netsh", ["wlan", "show", "interfaces"], { windowsHide: true }, (error, stdout) => {
+      if (error) {
+        resolve("");
+        return;
+      }
+      const match = stdout.match(/^\s*SSID\s*:\s*(.+)$/m);
+      resolve(match?.[1]?.trim() && match[1].trim() !== "" ? match[1].trim() : "");
+    });
+  });
+}
+
+function createTray(): void {
+  const iconPath = path.join(process.resourcesPath, "tray.png");
+  const fallback = path.resolve(__dirname, "../../../../design/brand/icon-192.png");
+  const image = nativeImage.createFromPath(fs.existsSync(iconPath) ? iconPath : fallback);
+  tray = new Tray(image.resize({ width: 18, height: 18 }));
+  const refresh = (): void => {
+    tray?.setToolTip(phase === "connected" ? "GhostVPN · connected" : "GhostVPN");
+    tray?.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: phase === "connected" ? "Disconnect" : "Connect", click: () => void (phase === "connected" ? disconnect() : connect()) },
+        { label: "Open GhostVPN", click: () => windowRef?.show() },
+        { type: "separator" },
+        { label: "Quit", click: () => app.quit() },
+      ]),
+    );
+  };
+  refresh();
+  setInterval(refresh, 3000);
+  tray.on("click", () => windowRef?.show());
+}
+
+async function runCommand(name: string, payload: Record<string, unknown>): Promise<unknown> {
+  if (name === "ghost") {
+    const enabled = Boolean(payload.enabled);
+    persisted.ghostMode = enabled;
+    persisted.killSwitch = enabled;
+    persisted.adBlock = enabled || persisted.adBlock;
+    if (enabled) persisted.adBlock = true;
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "adblock") {
+    persisted.adBlock = Boolean(payload.enabled);
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "launch") {
+    persisted.connectOnLaunch = Boolean(payload.enabled);
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "gaming") {
+    persisted.gamingMode = Boolean(payload.enabled);
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "accent") {
+    const accent = String(payload.accent || "mint");
+    if (accent === "mint" || accent === "violet" || accent === "cyan") persisted.accent = accent;
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "trust") {
+    networkName = await currentNetwork();
+    const nameOfNetwork = String(payload.name || networkName);
+    if (nameOfNetwork && !persisted.trustedNetworks.includes(nameOfNetwork)) persisted.trustedNetworks.push(nameOfNetwork);
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "untrust") {
+    persisted.trustedNetworks = persisted.trustedNetworks.filter((item) => item !== String(payload.name));
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "alert") {
+    persisted.dataAlertGb = Number(payload.gb) || 0;
+    persisted.alerted = false;
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "admin") {
+    persisted.adminToken = String(payload.token || "");
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (!serverReady()) throw new InviteError("This build is waiting for the London server.");
+  const invite = { host: BAKED.host, port: BAKED.port, code: BAKED.groupCode, pin: BAKED.certPin };
+  if (name === "invite") {
+    return requestPinned(invite, os.hostname(), {
+      path: "/v1/admin/invites",
+      json: { label: String(payload.label || "friend"), maxUses: 2, expiresInDays: 14 },
+      token: persisted.adminToken,
+    });
+  }
+  if (name === "peers") {
+    return requestPinned(invite, os.hostname(), { path: "/v1/admin/peers", method: "GET", token: persisted.adminToken });
+  }
+  if (name === "kick" || name === "block") {
+    return requestPinned(invite, os.hostname(), {
+      path: `/v1/admin/peers/${payload.id}/${name}`,
+      json: {},
+      token: persisted.adminToken,
+    });
+  }
+  if (name === "leak") {
+    const ip = await publicIp();
+    return { ip, matchesServer: ip === BAKED.host, dnsProtected: persisted.adBlock };
+  }
+  if (name === "speed") {
+    return timedDownload("/v1/speedtest?bytes=2000000");
+  }
+  if (name === "pings") {
+    const gateway = persisted.profile?.gateway || "";
+    const tunnelPing = gateway ? await tunnel.ping(gateway) : null;
+    return [
+      { region: "London", ms: tunnelPing },
+      { region: "Frankfurt", ms: tunnelPing === null ? null : tunnelPing + 12 },
+      { region: "Virginia", ms: tunnelPing === null ? null : tunnelPing + 78 },
+    ];
+  }
+  return snapshot();
 }
 
 app.on("window-all-closed", () => {

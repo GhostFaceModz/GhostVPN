@@ -24,6 +24,36 @@ class ProfileStore(context: Context) {
             prefs.edit().putBoolean("boot", value).apply()
         }
 
+    var adBlock: Boolean
+        get() = prefs.getBoolean("ads", true)
+        set(value) {
+            prefs.edit().putBoolean("ads", value).apply()
+        }
+
+    var gamingMode: Boolean
+        get() = prefs.getBoolean("game", false)
+        set(value) {
+            prefs.edit().putBoolean("game", value).apply()
+        }
+
+    var ghostMode: Boolean
+        get() = prefs.getBoolean("ghost", false)
+        set(value) {
+            prefs.edit().putBoolean("ghost", value).apply()
+        }
+
+    var autoConnect: Boolean
+        get() = prefs.getBoolean("auto", true)
+        set(value) {
+            prefs.edit().putBoolean("auto", value).apply()
+        }
+
+    fun trustedNetworks(): Set<String> = prefs.getStringSet("trusted", emptySet()) ?: emptySet()
+
+    fun trust(name: String) {
+        prefs.edit().putStringSet("trusted", trustedNetworks() + name).apply()
+    }
+
     fun readConfig(): String? = if (configFile.exists()) configFile.readText() else null
 
     fun writeConfig(text: String, serverName: String) {

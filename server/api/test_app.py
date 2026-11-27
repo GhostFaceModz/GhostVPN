@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import threading
 import unittest
@@ -46,6 +47,25 @@ class FakeWg:
 
     def delete(self, client_id: str) -> None:
         self.deleted.append(client_id)
+
+    def enroll(self, name: str, public_key: str) -> dict:
+        self.created.append(name)
+        return {
+            "address": "10.8.0.5/32",
+            "dns": "10.8.0.1",
+            "serverPublicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=",
+            "presharedKey": "",
+            "endpoint": "203.0.113.10:51820",
+            "allowedIps": "0.0.0.0/0, ::/0",
+            "persistentKeepalive": 25,
+            "mtu": 1420,
+            "clientId": str(len(self.created)),
+        }
+
+    def configuration(self, client_id: str) -> str:
+        if self.fail_config:
+            raise api.WgEasyError("no config")
+        return SAMPLE_CONF.replace("10.8.0.2/24", "10.8.0.5/32")
 
 
 class InviteApiTest(unittest.TestCase):
@@ -149,6 +169,25 @@ class InviteApiTest(unittest.TestCase):
             "10.0.0.9",
         )
         self.assertEqual(payload["error"], "invite_invalid")
+
+    def test_group_enrol_and_revoke(self) -> None:
+        status, group = self.admin("POST", "/v1/admin/groups", b'{"label":"friends","maxDevices":2}')
+        self.assertEqual(status, 200)
+        code = group["code"]
+        pubkey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="
+        body = json.dumps({"code": code, "deviceName": "Laptop", "publicKey": pubkey}).encode()
+        status, session = self.app.handle("POST", "/v1/enroll", {}, body, "203.0.113.8")
+        self.assertEqual(status, 200, session)
+        self.assertNotIn("privateKey", session)
+        self.assertEqual(session["address"], "10.8.0.5/32")
+        self.assertEqual(self.wg.created, ["Laptop"])
+        status, again = self.app.handle("POST", "/v1/enroll", {}, body, "203.0.113.8")
+        self.assertEqual(status, 200, again)
+        self.assertEqual(self.wg.created, ["Laptop"])
+        status, _revoked = self.admin("DELETE", f"/v1/admin/groups/{code}")
+        self.assertEqual(status, 200)
+        status, denied = self.app.handle("POST", "/v1/enroll", {}, body, "203.0.113.9")
+        self.assertEqual(denied["error"], "group_revoked")
 
     def test_rate_limit(self) -> None:
         limited = api.App(self.settings, self.store, self.wg, limiter=api.RateLimiter(limit=2, window=60))

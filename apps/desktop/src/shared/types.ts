@@ -19,6 +19,21 @@ export type AppState = {
   message: string | null;
   wireguardInstalled: boolean;
   mock: boolean;
+  connectOnLaunch: boolean;
+  adBlock: boolean;
+  ghostMode: boolean;
+  gamingMode: boolean;
+  accent: "mint" | "violet" | "cyan";
+  trustedNetworks: string[];
+  adminUnlocked: boolean;
+  networkName: string;
+  serverName: string;
+  location: string;
+  countryCode: string;
+  serverReady: boolean;
+  connectedAt: number | null;
+  dataAlertGb: number;
+  monthBytes: number;
 };
 
 export type ImportResult = {

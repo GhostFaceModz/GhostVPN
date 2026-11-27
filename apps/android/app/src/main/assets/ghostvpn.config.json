@@ -1,0 +1,9 @@
+{
+  "host": "vpn.example.invalid",
+  "port": 8443,
+  "groupCode": "GHOST-GROUP-PLACEHOLDER",
+  "certPin": "",
+  "serverName": "London",
+  "location": "London, United Kingdom",
+  "countryCode": "GB"
+}

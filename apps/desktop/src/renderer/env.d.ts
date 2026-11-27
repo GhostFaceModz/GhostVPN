@@ -15,6 +15,7 @@ export interface GhostApi {
   setKillSwitch: (enabled: boolean) => Promise<AppState>;
   setStartOnBoot: (enabled: boolean) => Promise<AppState>;
   openWireGuardDownload: () => Promise<void>;
+  command: (name: string, payload?: Record<string, unknown>) => Promise<unknown>;
   onState: (callback: (state: AppState) => void) => () => void;
   onInvite: (callback: (text: string) => void) => () => void;
 }
