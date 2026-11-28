@@ -12,6 +12,7 @@ import { checkPin, download, hashPin, helloAvailable, helloVerify, latestRelease
 import { inviteFromText, InviteError, requestPinned } from "./invite";
 import { buildInterfaceConfig, enrollDevice, loadOrCreateKeys, speedTest } from "./session";
 import { createTunnel, TunnelError, type TunnelDriver } from "./tunnel";
+import { boostOff, boostOn, boostStatus, checkLink, emailBreaches, passwordCount, wifiInfo } from "./tools";
 
 type Profile = ProfileSummary & { configText: string; connectedAt?: number };
 
@@ -1177,6 +1178,34 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
 
 /** Commands that don't need the server. Returns undefined when it isn't one of them. */
 async function localCommand(name: string, payload: Record<string, unknown>): Promise<unknown> {
+  if (name === "linkCheck") return checkLink(String(payload.url || ""));
+  if (name === "openChecked") {
+    const url = String(payload.url || "");
+    const verdict = await checkLink(url);
+    if (verdict.risk === "danger") return verdict;
+    if (verdict.url.startsWith("http://") || verdict.url.startsWith("https://")) await shell.openExternal(verdict.url);
+    return verdict;
+  }
+  if (name === "pwnedPassword") return passwordCount(String(payload.password || ""));
+  if (name === "breachEmail") return emailBreaches(String(payload.email || ""));
+  if (name === "wifiInfo") return wifiInfo();
+  if (name === "boostOn") {
+    const result = await boostOn();
+    if (!persisted.gamingMode) {
+      persisted.gamingMode = true;
+      await applyPreferences();
+      save();
+    }
+    setOverlay(true);
+    broadcast();
+    return result;
+  }
+  if (name === "boostOff") {
+    const result = await boostOff();
+    broadcast();
+    return result;
+  }
+  if (name === "boostStatus") return boostStatus();
   if (name === "theme") {
     const theme = String(payload.theme || "violet");
     if (theme === "violet" || theme === "ember" || theme === "ice") persisted.theme = theme;

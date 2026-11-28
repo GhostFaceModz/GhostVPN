@@ -105,6 +105,12 @@ fun SheetHost(sheet: Sheet?, state: UiState, actions: GhostActions, reducedMotio
                     Sheet.Schedule -> ScheduleSheet(state, actions, onClose)
                     Sheet.Backup -> BackupSheet(actions, onClose)
                     Sheet.Achievements -> AchievementsSheet(state)
+                    Sheet.LinkCheck -> LinkCheckSheet(state, actions, scanned = false, onClose = onClose)
+                    Sheet.QrResult -> LinkCheckSheet(state, actions, scanned = true, onClose = onClose)
+                    Sheet.Wifi -> WifiSheet(state, actions)
+                    Sheet.Perms -> PermsSheet(state, actions)
+                    Sheet.Breach -> BreachSheet(state, actions)
+                    Sheet.Games -> GamesSheet(state, actions)
                     null -> Unit
                 }
             }
@@ -200,7 +206,7 @@ private fun ColumnScope.AppsSheet(state: UiState, actions: GhostActions, onClose
 }
 
 @Composable
-private fun SearchField(value: String, hint: String, onChange: (String) -> Unit) {
+internal fun SearchField(value: String, hint: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value, onValueChange = onChange, singleLine = true,
         placeholder = { T(hint, 14.sp, Ghost.Faint) },

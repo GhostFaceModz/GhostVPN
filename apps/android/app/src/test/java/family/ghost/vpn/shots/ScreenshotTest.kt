@@ -31,6 +31,13 @@ import family.ghost.vpn.ui.Sheet
 import family.ghost.vpn.ui.GhostScaffold
 import family.ghost.vpn.ui.Peer
 import family.ghost.vpn.ui.Phase
+import family.ghost.vpn.tools.EmailVerdict
+import family.ghost.vpn.tools.GameApp
+import family.ghost.vpn.tools.LinkVerdict
+import family.ghost.vpn.tools.PasswordVerdict
+import family.ghost.vpn.tools.Risk
+import family.ghost.vpn.tools.RiskyApp
+import family.ghost.vpn.tools.WifiNetwork
 import family.ghost.vpn.ui.Tab
 import family.ghost.vpn.ui.UiState
 import family.ghost.vpn.widget.GhostWidget
@@ -94,7 +101,7 @@ abstract class ShotsBase(private val width: String) {
         myName = "Zane",
         myAvatar = "reaper",
         tourDone = true,
-        version = "1.6.0",
+        version = "1.7.0",
         homeLat = 53.48, homeLon = -2.24, homeCity = "Manchester",
         achievements = setOf("first", "gb1", "ads1k", "speed", "night", "style", "boost"),
         speedBoost = true, mtu = 1440, scheduleOn = true, scheduleStart = 22 * 60, scheduleEnd = 7 * 60, overlay = true,
@@ -108,6 +115,24 @@ abstract class ShotsBase(private val width: String) {
             family.ghost.vpn.data.AppTraffic("com.spotify.music", "Spotify", 38_000_000),
             family.ghost.vpn.data.AppTraffic("com.whatsapp", "WhatsApp", 12_000_000),
         ),
+        linkInput = "http://185.22.4.10/login",
+        linkVerdict = LinkVerdict("http://185.22.4.10/login", "185.22.4.10", Risk.Danger, "Don't open this", listOf("The host is a raw IP address, which phishing kits often use.", "A sign-in page served over plain HTTP."), listOf("Heuristics", "OpenPhish")),
+        wifiAccess = true,
+        wifiCurrent = WifiNetwork("Coffee Shop WiFi", "Open", "Open network — anyone nearby can read your traffic if you're not on the VPN.", true, -47, 2437),
+        wifiNearby = listOf(
+            WifiNetwork("Coffee Shop WiFi", "Open", "Open network — anyone nearby can read your traffic if you're not on the VPN.", true, -47, 2437),
+            WifiNetwork("Coffee-Guest", "WPA2", "Fine for everyday use. Keep GhostVPN on in public places.", false, -60, 5180),
+            WifiNetwork("FREE-Airport", "Open", "Open network — anyone nearby can read your traffic if you're not on the VPN.", false, -72, 2412),
+        ),
+        riskyApps = listOf(
+            RiskyApp("com.chatty", "Chatty", listOf("Microphone", "Camera", "Contacts"), false),
+            RiskyApp("com.maps", "Maps", listOf("Precise location", "Background location"), false),
+            RiskyApp("com.bank", "Bank", listOf("Camera", "Phone identity"), false),
+        ),
+        passwordVerdict = PasswordVerdict(240_211),
+        emailVerdict = EmailVerdict("alex@example.com", listOf("Adobe", "LinkedIn", "Dropbox")),
+        games = listOf(GameApp("com.game.one", "Night Circuit"), GameApp("com.game.two", "Orb Runner")),
+        dndAccess = true,
         servers = listOf(ServerView(ServerEntry("london", "London", "United Kingdom", "server", 51820, "GB"), pingMs = 18)),
         blockedSeries = listOf(12, 8, 5, 3, 2, 2, 4, 9, 22, 41, 38, 35, 44, 52, 47, 39, 42, 58, 66, 71, 63, 49, 31, 20),
         usageDaily = (1..14).map { String.format("2026-11-%02d", it + 14) to listOf(0L, 220, 410, 180, 960, 1300, 640, 300, 0, 880, 1500, 1100, 720, 1340)[it - 1] * 1_000_000L },
@@ -171,6 +196,18 @@ abstract class ShotsBase(private val width: String) {
 
     @Test fun peerControls() = shot("android-peer-controls", connected, Tab.Admin, Sheet.EditPeer("8"))
 
+    @Test fun tools() = shot("android-tools", connected, Tab.Tools)
+
+    @Test fun toolsLink() = shot("android-tools-link", connected, Tab.Tools, Sheet.LinkCheck)
+
+    @Test fun toolsWifi() = shot("android-tools-wifi", connected, Tab.Tools, Sheet.Wifi)
+
+    @Test fun toolsPerms() = shot("android-tools-perms", connected, Tab.Tools, Sheet.Perms)
+
+    @Test fun toolsBreach() = shot("android-tools-breach", connected, Tab.Tools, Sheet.Breach)
+
+    @Test fun toolsGames() = shot("android-tools-games", connected, Tab.Tools, Sheet.Games)
+
     /** The live map: route arc and travelling packet, at 30 fps. */
     @Test
     fun globeFrames() {
@@ -222,7 +259,7 @@ abstract class ShotsBase(private val width: String) {
             }
         }
         capture(6)
-        for (next in listOf(Tab.Stats, Tab.Invite, Tab.Admin, Tab.Settings, Tab.Home)) {
+        for (next in listOf(Tab.Stats, Tab.Invite, Tab.Tools, Tab.Admin, Tab.Settings, Tab.Home)) {
             tab = next
             capture(18)
         }

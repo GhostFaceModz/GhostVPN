@@ -20,6 +20,17 @@ import family.ghost.vpn.data.Progress
 import family.ghost.vpn.data.Traffic
 import family.ghost.vpn.data.geoLookup
 import family.ghost.vpn.overlay.PingOverlayService
+import family.ghost.vpn.tools.Breach
+import family.ghost.vpn.tools.EmailVerdict
+import family.ghost.vpn.tools.GameApp
+import family.ghost.vpn.tools.GameBoost
+import family.ghost.vpn.tools.LinkCheck
+import family.ghost.vpn.tools.LinkVerdict
+import family.ghost.vpn.tools.PasswordVerdict
+import family.ghost.vpn.tools.PermScan
+import family.ghost.vpn.tools.RiskyApp
+import family.ghost.vpn.tools.WifiNetwork
+import family.ghost.vpn.tools.WifiScan
 import family.ghost.vpn.vpn.Schedule
 import family.ghost.vpn.vpn.VpnStatus
 import family.ghost.vpn.data.DeviceAuth
@@ -197,6 +208,29 @@ data class UiState(
     // Set by an admin on the server
     val myPaused: Boolean = false,
     val myBanned: Boolean = false,
+    // 1.7 Tools
+    val linkInput: String = "",
+    val linkBusy: Boolean = false,
+    val linkVerdict: LinkVerdict? = null,
+    val wifiAccess: Boolean = false,
+    val wifiBusy: Boolean = false,
+    val wifiCurrent: WifiNetwork? = null,
+    val wifiNearby: List<WifiNetwork> = emptyList(),
+    val permsBusy: Boolean = false,
+    val permsIncludeSystem: Boolean = false,
+    val riskyApps: List<RiskyApp> = emptyList(),
+    val breachBusy: Boolean = false,
+    val breachError: String? = null,
+    val breachEmail: String = "",
+    val passwordVerdict: PasswordVerdict? = null,
+    val emailVerdict: EmailVerdict? = null,
+    val gamesBusy: Boolean = false,
+    val games: List<GameApp> = emptyList(),
+    val boostOn: Boolean = false,
+    val boostGame: GameApp? = null,
+    val dndAccess: Boolean = false,
+    val boostRestoreOverlay: Boolean = false,
+    val boostRestoreGaming: Boolean = false,
 ) {
     val connected get() = phase == Phase.Connected
     val sessionBytes get() = rx + tx
@@ -981,6 +1015,108 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(toast = error.message ?: "That backup couldn't be read.") }
         }
     }
+
+    // ----- 1.7 Tools -----
+
+    fun checkLink(raw: String) {
+        _state.update { it.copy(linkInput = raw, linkBusy = true, linkVerdict = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val verdict = try { LinkCheck.check(getApplication(), raw) } catch (error: Exception) {
+                family.ghost.vpn.tools.LinkCheck.inspect(raw)
+            }
+            _state.update { it.copy(linkBusy = false, linkVerdict = verdict, linkInput = raw) }
+        }
+    }
+
+    fun scanWifi() {
+        val app = getApplication<Application>()
+        _state.update { it.copy(wifiBusy = true, wifiAccess = hasLocation(app)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try { WifiScan.requestScan(app) } catch (_: Exception) {}
+            val current = try { WifiScan.current(app) } catch (_: Exception) { null }
+            val nearby = try { WifiScan.nearby(app) } catch (_: Exception) { emptyList() }
+            _state.update { it.copy(wifiBusy = false, wifiCurrent = current, wifiNearby = nearby, wifiAccess = hasLocation(app)) }
+        }
+    }
+
+    private fun hasLocation(app: Application): Boolean =
+        androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    fun loadPerms(includeSystem: Boolean = _state.value.permsIncludeSystem) {
+        _state.update { it.copy(permsBusy = true, permsIncludeSystem = includeSystem) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val rows = try { PermScan.scan(getApplication(), includeSystem) } catch (_: Exception) { emptyList() }
+            _state.update { it.copy(permsBusy = false, riskyApps = rows) }
+        }
+    }
+
+    fun checkPassword(password: String) {
+        _state.update { it.copy(breachBusy = true, breachError = null, passwordVerdict = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val verdict = Breach.passwordCount(password)
+                _state.update { it.copy(breachBusy = false, passwordVerdict = verdict) }
+            } catch (error: Exception) {
+                _state.update { it.copy(breachBusy = false, breachError = error.message ?: "The password check didn't finish.") }
+            }
+        }
+    }
+
+    fun checkEmail(email: String) {
+        _state.update { it.copy(breachBusy = true, breachError = null, emailVerdict = null, breachEmail = email.trim()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val verdict = Breach.emailBreaches(email)
+                _state.update { it.copy(breachBusy = false, emailVerdict = verdict) }
+            } catch (error: Exception) {
+                _state.update { it.copy(breachBusy = false, breachError = error.message ?: "The email check didn't finish.") }
+            }
+        }
+    }
+
+    fun loadGames() {
+        if (_state.value.games.isNotEmpty() || _state.value.gamesBusy) {
+            _state.update { it.copy(dndAccess = GameBoost.dndAccess(getApplication())) }
+            return
+        }
+        _state.update { it.copy(gamesBusy = true, dndAccess = GameBoost.dndAccess(getApplication())) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val games = try { GameBoost.games(getApplication()) } catch (_: Exception) { emptyList() }
+            _state.update { it.copy(gamesBusy = false, games = games) }
+        }
+    }
+
+    fun boostGame(packageName: String) {
+        val app = getApplication<Application>()
+        val game = _state.value.games.firstOrNull { it.packageName == packageName } ?: family.ghost.vpn.tools.GameApp(packageName, packageName)
+        val restoreOverlay = store.overlay
+        val restoreGaming = store.gamingMode
+        val error = GameBoost.start(app, packageName, wantOverlay = true)
+        _state.update {
+            it.copy(
+                boostOn = error == null,
+                boostGame = if (error == null) game else it.boostGame,
+                boostRestoreOverlay = restoreOverlay,
+                boostRestoreGaming = restoreGaming,
+                gamingMode = store.gamingMode,
+                overlay = store.overlay,
+                toast = error,
+                dndAccess = GameBoost.dndAccess(app),
+            )
+        }
+        if (error == null) reconnectIfUp()
+    }
+
+    fun stopBoost() {
+        val s = _state.value
+        GameBoost.stop(getApplication(), s.boostRestoreOverlay, s.boostRestoreGaming)
+        _state.update {
+            it.copy(boostOn = false, boostGame = null, gamingMode = store.gamingMode, overlay = store.overlay, toast = "Boost off. Settings put back.")
+        }
+        reconnectIfUp()
+    }
+
+    fun refreshDnd() = _state.update { it.copy(dndAccess = GameBoost.dndAccess(getApplication())) }
 
     // ----- Updates -----
 

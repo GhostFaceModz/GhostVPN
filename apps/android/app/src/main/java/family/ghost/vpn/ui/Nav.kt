@@ -149,7 +149,18 @@ private fun NavIcon(tab: Tab, selected: Boolean, tint: Color) {
         Tab.Stats -> Bars(tint)
         Tab.Invite -> Icon(if (selected) Icons.Filled.Person else Icons.Outlined.Person, null, tint = tint)
         Tab.Settings -> Icon(if (selected) Icons.Filled.Settings else Icons.Outlined.Settings, null, tint = tint)
+        Tab.Tools -> Wrench(tint)
         Tab.Admin -> Crown(tint, selected)
+    }
+}
+
+@Composable
+fun Wrench(tint: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val s = size.minDimension
+        drawRoundRect(tint, Offset(s * 0.42f, s * 0.18f), androidx.compose.ui.geometry.Size(s * 0.16f, s * 0.72f), cornerRadius = CornerRadius(s * 0.08f))
+        drawCircle(tint, s * 0.22f, Offset(s * 0.5f, s * 0.28f))
+        drawCircle(Ghost.Ink, s * 0.10f, Offset(s * 0.5f, s * 0.28f))
     }
 }
 

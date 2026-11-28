@@ -335,3 +335,23 @@ body.overlay-body, body.overlay-body #root { background: transparent !important;
 .overlay-demo { position: fixed; inset: 0; background: radial-gradient(circle at 30% 70%, #2b5a3a, #0f1a12 60%), #0f1a12; }
 .overlay-game { position: absolute; inset: 0; display: grid; place-items: center; font-size: 64px; font-weight: 800; color: rgba(255, 255, 255, 0.08); letter-spacing: 0.1em; }
 .ping-overlay.demo { inset: auto; top: 24px; right: 24px; width: 188px; height: 50px; }
+
+/* ---------- v1.7 tools ---------- */
+.tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.tool-card { display: flex; align-items: flex-start; gap: 12px; padding: 14px; text-align: left; }
+.tool-card span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tool-card strong { font-weight: 600; color: var(--cream, #f4f2ee); }
+.tool-card small { color: var(--mute); font-size: 12.5px; }
+.tool-mark { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: rgba(var(--a), 0.14); color: var(--mint); font-size: 18px; flex: none; }
+.verdict { margin-top: 12px; padding: 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 6px; }
+.verdict.danger { border-color: rgba(255, 122, 122, 0.45); }
+.verdict.caution { border-color: rgba(255, 196, 107, 0.45); }
+.verdict.safe { border-color: rgba(124, 242, 197, 0.45); }
+.verdict ul { margin: 0; padding-left: 18px; color: var(--cream, #f4f2ee); }
+.verdict .warn, p.warn, span.warn, .ok.warn { color: #ff7a7a; }
+p.ok, .ok { color: var(--mint); }
+.wifi-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; }
+.wifi-card strong { font-size: 16px; }
+.field-label { display: block; margin: 12px 0 6px; color: var(--mute); font-size: 12.5px; letter-spacing: 0.04em; text-transform: uppercase; }
+.row-actions { display: flex; gap: 8px; margin-top: 10px; }
+.faint { color: var(--mute); font-size: 12px; }

@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,7 +83,7 @@ import family.ghost.vpn.R
 import family.ghost.vpn.util.formatBytes
 import java.util.Locale
 
-enum class Tab(val label: String) { Home("Home"), Stats("Stats"), Invite("Invite"), Settings("Settings"), Admin("Admin") }
+enum class Tab(val label: String) { Home("Home"), Stats("Stats"), Invite("Invite"), Tools("Tools"), Settings("Settings"), Admin("Admin") }
 
 /** Everything the screens can ask for. Kept separate so screenshots can render without a ViewModel. */
 class GhostActions(
@@ -129,6 +130,19 @@ class GhostActions(
     val openUrl: (String) -> Unit = {},
     val exportBackup: (Boolean) -> Unit = {},
     val importBackup: () -> Unit = {},
+    // 1.7 Tools
+    val scanQr: () -> Unit = {},
+    val checkLink: (String) -> Unit = {},
+    val openCheckedUrl: (String) -> Unit = {},
+    val scanWifi: () -> Unit = {},
+    val askWifiPermission: () -> Unit = {},
+    val loadPerms: (Boolean) -> Unit = {},
+    val checkPassword: (String) -> Unit = {},
+    val checkEmail: (String) -> Unit = {},
+    val loadGames: () -> Unit = {},
+    val boostGame: (String) -> Unit = {},
+    val stopBoost: () -> Unit = {},
+    val askDndPermission: () -> Unit = {},
 )
 
 /** Freezes the live map at one frame (screenshots); null = animate. */
@@ -146,6 +160,12 @@ sealed class Sheet {
     data object Schedule : Sheet()
     data object Backup : Sheet()
     data object Achievements : Sheet()
+    data object LinkCheck : Sheet()
+    data object QrResult : Sheet()
+    data object Wifi : Sheet()
+    data object Perms : Sheet()
+    data object Breach : Sheet()
+    data object Games : Sheet()
 }
 
 /** Width class for the current window, so screens can lay out for phones, unfolded foldables and tablets. */
@@ -161,12 +181,14 @@ fun GhostScaffold(
     actions: GhostActions,
     reducedMotion: Boolean = rememberReducedMotion(),
     initialSheet: Sheet? = null,
+    requestSheet: Sheet? = null,
 ) {
     var sheet by remember { mutableStateOf(initialSheet) }
+    androidx.compose.runtime.LaunchedEffect(requestSheet) { if (requestSheet != null) sheet = requestSheet }
     val mint = Ghost.Mint
     val violet = Ghost.Violet
     val tabs = buildList {
-        add(Tab.Home); add(Tab.Stats); add(Tab.Invite)
+        add(Tab.Home); add(Tab.Stats); add(Tab.Invite); add(Tab.Tools)
         if (state.adminUnlocked) add(Tab.Admin)
         add(Tab.Settings)
     }
@@ -215,6 +237,7 @@ fun GhostScaffold(
                             Tab.Home -> HomeScreen(state, actions, reducedMotion) { sheet = Sheet.Servers }
                             Tab.Stats -> StatsScreen(state, actions)
                             Tab.Invite -> InviteScreen(state, actions) { onTab(Tab.Admin) }
+                            Tab.Tools -> ToolsScreen(state, actions) { sheet = it }
                             Tab.Settings -> SettingsScreen(state, actions, onAdmin = { onTab(Tab.Admin) }, open = { sheet = it })
                             Tab.Admin -> AdminScreen(state, actions) { sheet = it }
                         }

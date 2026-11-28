@@ -14,6 +14,11 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import family.ghost.vpn.data.Updater
+import family.ghost.vpn.tools.GameBoost
+import family.ghost.vpn.tools.LinkCheck
+import family.ghost.vpn.tools.Risk
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -168,6 +174,31 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
             Toast.makeText(context, "No browser found.", Toast.LENGTH_SHORT).show()
         }
     }
+    val wifiPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { viewModel.scanWifi() }
+    val dndLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { viewModel.refreshDnd() }
+    var pendingSheet by rememberSaveable { mutableStateOf<String?>(null) }
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents
+        if (text.isNullOrBlank()) return@rememberLauncherForActivityResult
+        viewModel.checkLink(text)
+        pendingSheet = "qr"
+        Toast.makeText(context, "Checking the scanned link…", Toast.LENGTH_SHORT).show()
+    }
+    fun openChecked(url: String) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            Toast.makeText(context, "Only web links can be opened.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val verdict = viewModel.state.value.linkVerdict
+        if (verdict != null && verdict.url == url && verdict.risk == Risk.Danger) {
+            Toast.makeText(context, "That link looks unsafe, so it wasn't opened.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {
+            Toast.makeText(context, "No browser found.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
 
     fun share() {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(
@@ -231,9 +262,34 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
             saveLauncher.launch("GhostVPN-backup-${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.UK).format(java.util.Date())}.json")
         },
         importBackup = { openLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+        scanQr = {
+            val opts = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Point at a QR code").setBeepEnabled(false).setOrientationLocked(false)
+            qrLauncher.launch(opts)
+        },
+        checkLink = viewModel::checkLink,
+        openCheckedUrl = ::openChecked,
+        scanWifi = viewModel::scanWifi,
+        askWifiPermission = {
+            wifiPermission.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.NEARBY_WIFI_DEVICES))
+        },
+        loadPerms = viewModel::loadPerms,
+        checkPassword = viewModel::checkPassword,
+        checkEmail = viewModel::checkEmail,
+        loadGames = viewModel::loadGames,
+        boostGame = viewModel::boostGame,
+        stopBoost = viewModel::stopBoost,
+        askDndPermission = { try { dndLauncher.launch(GameBoost.dndSettings()) } catch (_: Exception) {} },
     )
 
-    GhostScaffold(state, tab, ::openTab, actions)
+    var requestSheet by remember { mutableStateOf<Sheet?>(null) }
+    LaunchedEffect(pendingSheet, state.linkVerdict) {
+        if (pendingSheet == "qr" && state.linkVerdict != null) {
+            pendingSheet = null
+            openTab(Tab.Tools)
+            requestSheet = Sheet.QrResult
+        }
+    }
+    GhostScaffold(state, tab, ::openTab, actions, requestSheet = requestSheet)
 
     val prompt = when {
         state.askKillSwitch -> "Android calls the kill switch Always-on VPN. Turn it on for GhostVPN, then turn on Block connections without VPN."

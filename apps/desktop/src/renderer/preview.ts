@@ -37,7 +37,7 @@ export function previewFor(preview: string | null): AppState {
     downBps: 0,
     upBps: 0,
     history: [],
-    version: "1.6.0",
+    version: "1.7.0",
     reconnecting: false,
     dropAlerts: true,
     wantOn: false,

@@ -4,19 +4,21 @@ import appIconUrl from "../../../../assets/brand/app-icon-1024.png";
 import connectedUrl from "../../../../assets/brand/ghost-connected.png";
 import disconnectedUrl from "../../../../assets/brand/ghost-disconnected.png";
 import type { AppState, DnsMode, PeerRow, ServerStats, ThemeId } from "../shared/types";
+import type { LinkVerdict as Verdict, Risk } from "../shared/linkCheck";
 import { ACHIEVEMENTS, hhmm, isIpv4 } from "../shared/achievements";
 import { distanceKm, Globe, SERVER } from "./Globe";
 import { formatBytes } from "../shared/wg";
 import { Orb } from "./Orb";
 import { previewFor, previewPeers, previewStats } from "./preview";
 
-type Screen = "home" | "stats" | "invite" | "admin" | "settings";
+type Screen = "home" | "stats" | "invite" | "tools" | "admin" | "settings";
 type Modal =
   | { kind: "servers" } | { kind: "split" } | { kind: "profile" } | { kind: "peer"; id: string } | { kind: "lock"; then: Screen }
-  | { kind: "dns" } | { kind: "schedule" } | { kind: "backup" } | { kind: "achievements" } | null;
+  | { kind: "dns" } | { kind: "schedule" } | { kind: "backup" } | { kind: "achievements" }
+  | { kind: "link" } | { kind: "wifi" } | { kind: "breach" } | { kind: "qr" } | { kind: "boost" } | null;
 
 export const DOWNLOAD_LINK = "https://github.com/GhostFaceModz/GhostVPN/releases/latest";
-const ORDER: Screen[] = ["home", "stats", "invite", "admin", "settings"];
+const ORDER: Screen[] = ["home", "stats", "invite", "tools", "admin", "settings"];
 const AVATARS: Array<[string, string]> = [
   ["ghost", "👻"], ["reaper", "💀"], ["skull", "☠️"], ["bat", "🦇"], ["moon", "🌙"], ["flame", "🔥"],
   ["bolt", "⚡"], ["star", "⭐"], ["crown", "👑"], ["gem", "💎"], ["cat", "🐱"], ["fox", "🦊"],
@@ -220,6 +222,7 @@ function MainApp(): ReactElement {
           {screen === "home" ? <Home {...props} /> : null}
           {screen === "stats" ? <Stats {...props} /> : null}
           {screen === "invite" ? <Invite {...props} /> : null}
+          {screen === "tools" ? <Tools {...props} /> : null}
           {screen === "admin" ? <Admin {...props} /> : null}
           {screen === "settings" ? <Settings {...props} /> : null}
         </div>
@@ -256,6 +259,7 @@ function GlassRail({ screen, go, showAdmin }: { screen: Screen; go: (s: Screen) 
     ["home", "Home", IconShield],
     ["stats", "Stats", IconBars],
     ["invite", "Invite", IconPlus],
+    ["tools", "Tools", IconWrench],
     ...(showAdmin ? ([["admin", "Admin", IconCrown]] as Array<[Screen, string, () => ReactElement]>) : []),
     ["settings", "Settings", IconGear],
   ];
@@ -693,6 +697,11 @@ function ModalHost({ modal, close, props }: { modal: NonNullable<Modal>; close: 
         {modal.kind === "schedule" ? <ScheduleModal {...props} close={close} /> : null}
         {modal.kind === "backup" ? <BackupModal {...props} close={close} /> : null}
         {modal.kind === "achievements" ? <AchievementsModal {...props} close={close} /> : null}
+        {modal.kind === "link" ? <LinkModal {...props} close={close} /> : null}
+        {modal.kind === "wifi" ? <WifiModal {...props} close={close} /> : null}
+        {modal.kind === "breach" ? <BreachModal {...props} close={close} /> : null}
+        {modal.kind === "qr" ? <QrModal {...props} close={close} /> : null}
+        {modal.kind === "boost" ? <BoostModal {...props} close={close} /> : null}
       </div>
     </div>
   );
@@ -972,11 +981,13 @@ function IconBars(): ReactElement { return <svg {...icon}><path d="M6 20V11M12 2
 function IconPlus(): ReactElement { return <svg {...icon}><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>; }
 function IconCrown(): ReactElement { return <svg {...icon}><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5z" /></svg>; }
 function IconGear(): ReactElement { return <svg {...icon}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" /></svg>; }
+function IconWrench(): ReactElement { return <svg {...icon}><path d="M14 6a4 4 0 11-6 3.5L4 13.5 6.5 16l4.1-4.1A4 4 0 0014 6z" /><path d="M4 13.5l2.5 2.5" /></svg>; }
 
 // ------------------------------------------------------------------ helpers
 
 function screenFor(preview: string | null): Screen {
-  if (preview === "admin" || preview === "invite" || preview === "settings" || preview === "stats") return preview;
+  if (preview === "admin" || preview === "invite" || preview === "settings" || preview === "stats" || preview === "tools") return preview;
+  if (preview?.startsWith("tools-")) return "tools";
   if (preview === "peer" || preview === "peer-paused") return "admin";
   if (preview === "split" || preview === "profile" || preview === "update" || preview === "dns" || preview === "schedule" || preview === "backup" || preview === "achievements") return "settings";
   return "home";
@@ -989,6 +1000,10 @@ function modalFor(preview: string | null): Modal {
   if (preview === "peer") return { kind: "peer", id: "7" };
   if (preview === "lock") return { kind: "lock", then: "settings" };
   if (preview === "dns" || preview === "schedule" || preview === "backup" || preview === "achievements") return { kind: preview };
+  if (preview === "tools-link") return { kind: "link" };
+  if (preview === "tools-wifi") return { kind: "wifi" };
+  if (preview === "tools-breach") return { kind: "breach" };
+  if (preview === "tools-boost") return { kind: "boost" };
   if (preview === "peer-paused") return { kind: "peer", id: "9" };
   return null;
 }
@@ -1171,6 +1186,216 @@ function AchievementsModal({ state }: ScreenProps & { close: () => void }): Reac
             </div>
           );
         })}
+      </div>
+    </>
+  );
+}
+
+
+function Tools({ setModal }: ScreenProps): ReactElement {
+  const cards: Array<[string, string, string, Modal]> = [
+    ["QR scanner", "Open an image of a QR code. We check the link before it opens.", "▢", { kind: "qr" }],
+    ["Link checker", "Paste a link. Local checks plus the public OpenPhish list.", "🔗", { kind: "link" }],
+    ["Wi-Fi", "This PC's current Wi-Fi name and security, from Windows.", "⌁", { kind: "wifi" }],
+    ["Breach alerts", "Check a password or email against free, keyless leak lists.", "✉", { kind: "breach" }],
+    ["Game booster", "High-performance power plan, gaming mode and the ping overlay. Reversible.", "▶", { kind: "boost" }],
+  ];
+  return (
+    <>
+      <h1 className="page-title">Tools</h1>
+      <p className="muted">Checks and boosts that stay on this PC. No paid services.</p>
+      <div className="tool-grid">
+        {cards.map(([title, body, mark, modal]) => (
+          <button key={title} type="button" className="glass tool-card" onClick={() => setModal(modal)}>
+            <span className="tool-mark">{mark}</span>
+            <span>
+              <strong>{title}</strong>
+              <small>{body}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="faint">A permission scanner is on the Android app, where Android can list granted permissions. Windows does not expose that in the same way.</p>
+    </>
+  );
+}
+
+function riskColor(risk: Risk): string {
+  return risk === "danger" ? "var(--warn, #ff7a7a)" : risk === "caution" ? "#ffc46b" : risk === "safe" ? "var(--mint)" : "var(--mute)";
+}
+
+function LinkModal({ command, flash, close }: ScreenProps & { close: () => void }): ReactElement {
+  const preview = new URLSearchParams(location.search).get("preview");
+  const sample: Verdict | null = preview ? {
+    url: "http://185.22.4.10/login", host: "185.22.4.10", risk: "danger", title: "Don't open this",
+    reasons: ["The host is a raw IP address, which phishing kits often use.", "A sign-in page served over plain HTTP."],
+    sources: ["Heuristics", "OpenPhish"],
+  } : null;
+  const [url, setUrl] = useState(sample?.url ?? "");
+  const [busy, setBusy] = useState(false);
+  const [verdict, setVerdict] = useState<Verdict | null>(sample);
+  async function run(target = url) {
+    setBusy(true);
+    try {
+      const result = await command<Verdict>("linkCheck", { url: target });
+      if (result) setVerdict(result);
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "The check didn't finish.");
+    } finally { setBusy(false); }
+  }
+  async function open() {
+    if (!verdict) return;
+    try {
+      const result = await command<Verdict>("openChecked", { url: verdict.url });
+      if (result?.risk === "danger") { setVerdict(result); flash("That link looks unsafe, so it wasn't opened."); return; }
+      close();
+    } catch (error) { flash(error instanceof Error ? error.message : "Couldn't open that."); }
+  }
+  return (
+    <>
+      <h2>Link checker</h2>
+      <p className="muted">Local heuristics plus the public OpenPhish phishing feed. No API key.</p>
+      <input className="field" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+      <div className="row-actions">
+        <button className="primary" type="button" disabled={!url.trim() || busy} onClick={() => void run()}>{busy ? "Checking…" : "Check"}</button>
+      </div>
+      {verdict ? (
+        <div className={`verdict ${verdict.risk}`}>
+          <strong style={{ color: riskColor(verdict.risk) }}>{verdict.title}</strong>
+          <small>{verdict.host || verdict.url}</small>
+          <ul>{verdict.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          <small className="faint">{verdict.sources.join(" · ")}</small>
+          {verdict.risk !== "danger" && verdict.url.startsWith("http") ? <button className="primary" type="button" onClick={() => void open()}>Open</button> : null}
+          {verdict.risk === "danger" ? <p className="warn">Opening is blocked because this looks unsafe.</p> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function WifiModal({ command }: ScreenProps & { close: () => void }): ReactElement {
+  const preview = new URLSearchParams(location.search).get("preview");
+  const [info, setInfo] = useState<{ ssid: string; security: string; risk: string; signal?: string; radio?: string; state?: string } | null>(
+    preview ? { ssid: "Coffee Shop WiFi", security: "Open", risk: "Open network — anyone nearby can read your traffic if you're not on the VPN.", signal: "72%", radio: "802.11ax", state: "connected" } : null,
+  );
+  const [busy, setBusy] = useState(false);
+  async function load() {
+    setBusy(true);
+    try { const row = await command<NonNullable<typeof info>>("wifiInfo"); if (row) setInfo(row); }
+    catch { /* preview or error */ }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { if (!preview) void load(); }, [preview]);
+  return (
+    <>
+      <h2>Wi-Fi</h2>
+      <p className="muted">Current network details from Windows. Nearby network lists need extra location consent on recent Windows builds, so this shows the network you're on.</p>
+      {info ? (
+        <div className="glass wifi-card">
+          <strong>{info.ssid}</strong>
+          <span className={/open|wep/i.test(info.security) ? "warn" : ""}>{info.security}</span>
+          <p>{info.risk}</p>
+          <small className="faint">{[info.state, info.signal, info.radio].filter(Boolean).join(" · ")}</small>
+        </div>
+      ) : <p className="muted">{busy ? "Reading this network…" : "No details yet."}</p>}
+      <div className="row-actions"><button className="ghost-btn" type="button" disabled={busy} onClick={() => void load()}>Refresh</button></div>
+    </>
+  );
+}
+
+function BreachModal({ command, flash }: ScreenProps & { close: () => void }): ReactElement {
+  const preview = new URLSearchParams(location.search).get("preview");
+  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(preview ? "alex@example.com" : "");
+  const [pwned, setPwned] = useState<number | null>(preview ? 240211 : null);
+  const [breaches, setBreaches] = useState<string[] | null>(preview ? ["Adobe", "LinkedIn", "Dropbox"] : null);
+  const [busy, setBusy] = useState(false);
+  async function checkPassword() {
+    setBusy(true);
+    try { const r = await command<{ count: number }>("pwnedPassword", { password }); setPwned(r?.count ?? 0); }
+    catch (error) { flash(error instanceof Error ? error.message : "The password check didn't finish."); }
+    finally { setBusy(false); }
+  }
+  async function checkEmail() {
+    setBusy(true);
+    try { const r = await command<{ breaches: string[] }>("breachEmail", { email }); setBreaches(r?.breaches ?? []); }
+    catch (error) { flash(error instanceof Error ? error.message : "The email check didn't finish."); }
+    finally { setBusy(false); }
+  }
+  return (
+    <>
+      <h2>Breach alerts</h2>
+      <p className="muted">Passwords use Have I Been Pwned's k-anonymity range API (only a 5-character hash prefix is sent). Emails use XposedOrNot's free API — the address is sent to them when you check.</p>
+      <label className="field-label">Password</label>
+      <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password to check" />
+      <div className="row-actions"><button className="primary" type="button" disabled={!password || busy} onClick={() => void checkPassword()}>Check password</button></div>
+      {pwned !== null ? <p className={pwned ? "warn" : "ok"}>{pwned ? `Seen ${pwned.toLocaleString()} times in known leaks. Don't use this password.` : "Not seen in the Pwned Passwords list."}</p> : null}
+      <label className="field-label">Email</label>
+      <input className="field" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+      <div className="row-actions"><button className="primary" type="button" disabled={!email.includes("@") || busy} onClick={() => void checkEmail()}>Check email</button></div>
+      {breaches ? <p className={breaches.length ? "warn" : "ok"}>{breaches.length ? `Listed in ${breaches.join(" · ")}.` : "No breaches listed for this address on XposedOrNot."}</p> : null}
+    </>
+  );
+}
+
+function QrModal({ command, flash, close }: ScreenProps & { close: () => void }): ReactElement {
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
+  async function onFile(file: File) {
+    try {
+      const jsqr = (await import("jsqr")).default;
+      const bmp = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      canvas.width = bmp.width; canvas.height = bmp.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(bmp, 0, 0);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsqr(img.data, img.width, img.height);
+      if (!code?.data) { flash("No QR code in that image."); return; }
+      const result = await command<Verdict>("linkCheck", { url: code.data });
+      if (result) setVerdict(result);
+    } catch (error) { flash(error instanceof Error ? error.message : "Couldn't read that image."); }
+  }
+  async function open() {
+    if (!verdict || verdict.risk === "danger") return;
+    await command("openChecked", { url: verdict.url });
+    close();
+  }
+  return (
+    <>
+      <h2>QR scanner</h2>
+      <p className="muted">Pick an image that contains a QR code. We'll check the link before you open it.</p>
+      <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
+      {verdict ? (
+        <div className={`verdict ${verdict.risk}`}>
+          <strong style={{ color: riskColor(verdict.risk) }}>{verdict.title}</strong>
+          <small>{verdict.host || verdict.url}</small>
+          <ul>{verdict.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          {verdict.risk !== "danger" ? <button className="primary" type="button" onClick={() => void open()}>Open</button> : <p className="warn">Opening is blocked because this looks unsafe.</p>}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function BoostModal({ command, flash }: ScreenProps & { close: () => void }): ReactElement {
+  const preview = new URLSearchParams(location.search).get("preview");
+  const [on, setOn] = useState(Boolean(preview));
+  async function toggle(next: boolean) {
+    try {
+      if (next) { await command("boostOn"); setOn(true); flash("High-performance plan on, gaming mode and ping overlay too."); }
+      else { await command("boostOff"); setOn(false); flash("Power plan put back."); }
+    } catch (error) { flash(error instanceof Error ? error.message : "Couldn't change the power plan."); }
+  }
+  return (
+    <>
+      <h2>Game booster</h2>
+      <p className="muted">Switches Windows to the High performance power plan, turns on gaming mode (smaller packets) and the always-on-top ping overlay. Turning it off puts the previous power plan back.</p>
+      {on ? <p className="ok">Boost is on.</p> : <p className="muted">Boost is off.</p>}
+      <div className="row-actions">
+        {on
+          ? <button className="primary" type="button" onClick={() => void toggle(false)}>Turn boost off</button>
+          : <button className="primary" type="button" onClick={() => void toggle(true)}>Turn boost on</button>}
       </div>
     </>
   );
