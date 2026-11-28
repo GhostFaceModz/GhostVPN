@@ -62,7 +62,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import family.ghost.vpn.data.ProfileStore
 import family.ghost.vpn.util.formatBytes
+import family.ghost.vpn.data.Achievements as AchievementList
 
 @Composable
 fun SheetHost(sheet: Sheet?, state: UiState, actions: GhostActions, reducedMotion: Boolean, onClose: () -> Unit) {
@@ -99,6 +101,10 @@ fun SheetHost(sheet: Sheet?, state: UiState, actions: GhostActions, reducedMotio
                     Sheet.Apps -> AppsSheet(state, actions, onClose)
                     Sheet.Profile -> ProfileSheet(state, actions, onClose)
                     is Sheet.EditPeer -> PeerSheet(state, s.id, actions, onClose)
+                    Sheet.Dns -> DnsSheet(state, actions, onClose)
+                    Sheet.Schedule -> ScheduleSheet(state, actions, onClose)
+                    Sheet.Backup -> BackupSheet(actions, onClose)
+                    Sheet.Achievements -> AchievementsSheet(state)
                     null -> Unit
                 }
             }
@@ -279,10 +285,155 @@ private fun PeerSheet(state: UiState, id: String, actions: GhostActions, onClose
             onClose()
         }
         if (!peer.you) {
-            Spacer(Modifier.height(10.dp))
+            SectionLabel("Controls")
+            val where = if (peer.address.isNotBlank()) "Tunnel ${peer.address} · " else ""
+            T(where + when { peer.banned -> "Banned"; peer.paused -> "Disconnected by you"; peer.online -> "Online now"; else -> "Offline" }, 13.sp, Ghost.Mute)
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SmallButton("Kick", Modifier.weight(1f)) { actions.kick(id, false); onClose() }
-                SmallButton("Block", Modifier.weight(1f)) { actions.kick(id, true); onClose() }
+                SmallButton(if (peer.paused) "Resume" else "Disconnect", Modifier.weight(1f)) {
+                    actions.peerAction(id, if (peer.paused) "resume" else "disconnect"); onClose()
+                }
+                SmallButton(if (peer.banned) "Unban" else "Ban", Modifier.weight(1f)) {
+                    actions.peerAction(id, if (peer.banned) "unban" else "ban"); onClose()
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SmallButton("Remove device", Modifier.fillMaxWidth()) { actions.kick(id, false); onClose() }
+            T("Disconnect and ban keep the device so you can undo them. Remove deletes it; it can join again with the app.", 12.sp, Ghost.Faint, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 1.6 sheets
+
+@Composable
+private fun ChoiceRow(title: String, body: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(14.dp, strong = selected)
+            .then(if (selected) Modifier.border(1.dp, Ghost.Mint.copy(alpha = 0.55f), RoundedCornerShape(14.dp)) else Modifier)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { stateDescription = if (selected) "Selected" else "Not selected" }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            T(title, 15.sp, Ghost.Cream, FontWeight.Medium)
+            T(body, 12.sp, Ghost.Mute)
+        }
+        if (selected) Icon(Icons.Filled.Check, null, tint = Ghost.Mint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun DnsSheet(state: UiState, actions: GhostActions, onClose: () -> Unit) {
+    var custom by remember { mutableStateOf(state.customDns) }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        SheetTitle("DNS & family filters", "Who answers your lookups inside the tunnel.")
+        listOf(
+            Triple("ghost", "GhostDNS", "Your London server: blocks ads and trackers, runs the filters below"),
+            Triple("cloudflare", "Cloudflare", "1.1.1.1 · fast, no filtering"),
+            Triple("quad9", "Quad9", "9.9.9.9 · blocks known malware"),
+            Triple("google", "Google", "8.8.8.8 · no filtering"),
+            Triple("custom", "Custom", "Your own resolvers (IPv4)"),
+        ).forEach { (id, title, body) ->
+            ChoiceRow(title, body, state.dnsMode == id) { actions.setDns(id, custom) }
+        }
+        if (state.dnsMode == "custom") {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SearchField(custom, "e.g. 9.9.9.9, 1.1.1.1") { custom = it.take(60) } }
+                Spacer(Modifier.width(8.dp))
+                val valid = custom.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }.let { list -> list.isNotEmpty() && list.all { ProfileStore.isIp(it) } }
+                SmallButton("Use", primary = true, enabled = valid) { actions.setDns("custom", custom) }
+            }
+        }
+        SectionLabel("Family filters (GhostDNS)")
+        Toggle("Family filter", "Blocks adult sites and forces SafeSearch on Google, Bing, DuckDuckGo and YouTube.", state.familyFilter) {
+            actions.setFilters(it, state.safeSearch, state.malwareFilter)
+        }
+        Toggle("SafeSearch only", "Safe results without blocking sites.", state.safeSearch || state.familyFilter) {
+            actions.setFilters(state.familyFilter, it, state.malwareFilter)
+        }
+        Toggle("Malware & phishing", "Stops known dangerous sites.", state.malwareFilter) {
+            actions.setFilters(state.familyFilter, state.safeSearch, it)
+        }
+        T(
+            if (state.filtersBusy) "Saving to the server…" else "Filters apply to this device only, on your server's AdGuard at 10.8.0.1. Turning one on switches DNS to GhostDNS.",
+            12.sp, Ghost.Faint, modifier = Modifier.padding(top = 6.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        SmallButton("Done", Modifier.fillMaxWidth(), primary = true) { onClose() }
+    }
+}
+
+@Composable
+private fun TimeStepper(label: String, minutes: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(14.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(label, 15.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+        SmallButton("−") { onChange((minutes - 30 + 1440) % 1440) }
+        T(hhmm(minutes), 22.sp, Ghost.Mint, FontWeight.SemiBold, Modifier.padding(horizontal = 14.dp))
+        SmallButton("+") { onChange((minutes + 30) % 1440) }
+    }
+}
+
+@Composable
+private fun ScheduleSheet(state: UiState, actions: GhostActions, onClose: () -> Unit) {
+    var start by remember { mutableStateOf(state.scheduleStart) }
+    var end by remember { mutableStateOf(state.scheduleEnd) }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        SheetTitle("Schedule", "GhostVPN connects and disconnects at these times every day.")
+        TimeStepper("Connect at", start) { start = it }
+        TimeStepper("Disconnect at", end) { end = it }
+        T("Android runs this within a few minutes of the time to save battery. The first time, connect once from the app so Android trusts GhostVPN.", 12.sp, Ghost.Faint, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton(if (state.scheduleOn) "Turn off" else "Cancel", Modifier.weight(1f)) {
+                if (state.scheduleOn) actions.setSchedule(false, start, end); onClose()
+            }
+            SmallButton("Save schedule", Modifier.weight(1f), primary = true, enabled = start != end) { actions.setSchedule(true, start, end); onClose() }
+        }
+    }
+}
+
+@Composable
+private fun BackupSheet(actions: GhostActions, onClose: () -> Unit) {
+    var includeKey by remember { mutableStateOf(false) }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        SheetTitle("Backup & restore", "Save your settings to a file, or load them back on this or another phone.")
+        Toggle("Include this device's key", "Lets a reinstall keep its place on the server (same name, admin, caps). Keep the file private.", includeKey) { includeKey = it }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton("Restore…", Modifier.weight(1f)) { actions.importBackup(); onClose() }
+            SmallButton("Save backup…", Modifier.weight(1f), primary = true) { actions.exportBackup(includeKey); onClose() }
+        }
+        T("Saved: theme, toggles, split tunnelling, DNS, schedule, history and achievements. Never the admin token.", 12.sp, Ghost.Faint, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AchievementsSheet(state: UiState) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        SheetTitle("Achievements", "${state.achievements.size} of ${AchievementList.all.size} unlocked")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cols = if (maxWidth > 560.dp) 4 else 3
+            val gap = 10.dp
+            val w = (maxWidth - gap * (cols - 1)) / cols
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                AchievementList.all.forEach { a ->
+                    val got = a.id in state.achievements
+                    Column(
+                        Modifier.width(w).glass(16.dp, strong = got)
+                            .then(if (got) Modifier.border(1.dp, Ghost.Mint.copy(alpha = 0.55f), RoundedCornerShape(16.dp)) else Modifier)
+                            .semantics { contentDescription = a.title + if (got) ", unlocked" else ", locked" }
+                            .padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        T(if (got) a.emoji else "🔒", 26.sp, Ghost.Cream)
+                        T(a.title, 13.sp, if (got) Ghost.Cream else Ghost.Mute, FontWeight.SemiBold, maxLines = 1)
+                        T(a.body, 11.sp, Ghost.Faint, maxLines = 2)
+                    }
+                }
             }
         }
     }

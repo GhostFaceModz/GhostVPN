@@ -1,10 +1,11 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { BAKED, serverReady } from "../shared/baked";
-import type { AppState, ImportResult, LeakState, MeInfo, ProfileSummary, ServerView, ThemeId, TunnelPhase, UpdateInfo } from "../shared/types";
+import type { AppState, DnsMode, Filters, GeoSpot, ImportResult, LeakState, MeInfo, ProfileSummary, ScheduleInfo, ServerView, ThemeId, TunnelPhase, UpdateInfo } from "../shared/types";
+import { ACHIEVEMENTS, DNS_SERVERS, inWindow, isIpv4, streak, unlocked } from "../shared/achievements";
 import { allowedIpsExcluding, parseWgConfig } from "../shared/wg";
 import { deviceHeaders } from "./deviceauth";
 import { checkPin, download, hashPin, helloAvailable, helloVerify, latestRelease, newer, publicIpAny, resolveAd, resolveExcludes, runInstaller, tcpPing } from "./extras";
@@ -39,6 +40,20 @@ type Persisted = {
   tourDone: boolean;
   serverId: string;
   usageDaily: Record<string, number>;
+  // v1.6
+  home: GeoSpot | null;
+  dnsMode: DnsMode;
+  customDns: string;
+  filters: Filters;
+  speedBoost: boolean;
+  schedule: ScheduleInfo;
+  overlay: boolean;
+  achievements: string[];
+  connects: number;
+  speedTests: number;
+  invites: number;
+  nightOwl: boolean;
+  overlayUsed: boolean;
 };
 
 const tunnel: TunnelDriver = createTunnel();
@@ -81,7 +96,23 @@ const defaults: Persisted = {
   tourDone: false,
   serverId: "london",
   usageDaily: {},
+  home: null,
+  dnsMode: "ghost",
+  customDns: "",
+  filters: { family: false, safeSearch: false, malware: true },
+  speedBoost: false,
+  schedule: { on: false, start: 22 * 60, end: 7 * 60 },
+  overlay: false,
+  achievements: [],
+  connects: 0,
+  speedTests: 0,
+  invites: 0,
+  nightOwl: false,
+  overlayUsed: false,
 };
+let overlayWindow: BrowserWindow | null = null;
+let lastScheduleWant: boolean | null = null;
+let blockedTotal = 0;
 
 let reconnecting = false;
 let handshakeAgeSec: number | null = null;
@@ -227,11 +258,41 @@ function snapshot(): AppState {
     me,
     deviceAdmin: Boolean(me?.admin),
     update,
+    home: persisted.home,
+    dnsMode: persisted.dnsMode,
+    customDns: persisted.customDns,
+    filters: persisted.filters,
+    speedBoost: persisted.speedBoost,
+    mtu: mtuValue(),
+    schedule: persisted.schedule,
+    overlay: Boolean(overlayWindow) || persisted.overlay,
+    achievements: persisted.achievements,
+    paused: Boolean(me?.paused),
+    banned: Boolean(me?.banned),
   };
 }
 
+function mtuValue(): number {
+  // Speed boost: a PC on Wi-Fi or Ethernet has a 1500-byte path, so 1440 fits WireGuard over IPv4.
+  return persisted.gamingMode ? 1280 : persisted.speedBoost ? 1440 : 1420;
+}
+
+function dnsValue(gateway: string): string {
+  const ghost = gateway || "10.8.0.1";
+  if (persisted.dnsMode === "custom") {
+    const ips = persisted.customDns.split(/[\s,]+/).filter(isIpv4);
+    return ips.length ? ips.join(", ") : ghost;
+  }
+  if (persisted.dnsMode !== "ghost") return DNS_SERVERS[persisted.dnsMode] ?? ghost;
+  const filtering = persisted.adBlock || persisted.ghostMode || persisted.filters.family || persisted.filters.safeSearch;
+  return filtering ? ghost : "1.1.1.1";
+}
+
 function broadcast(): void {
-  windowRef?.webContents.send("state", snapshot());
+  const state = snapshot();
+  windowRef?.webContents.send("state", state);
+  overlayWindow?.webContents.send("state", state);
+  refreshTray();
 }
 
 function friendly(error: unknown): string {
@@ -412,6 +473,8 @@ async function refreshMe(body?: Record<string, unknown>): Promise<MeInfo | null>
       capGb: Number(reply.capGb ?? 0),
       monthBytes: Number(reply.monthBytes ?? 0),
       capped: Boolean(reply.capped),
+      paused: Boolean(reply.paused),
+      banned: Boolean(reply.banned),
     };
   } catch (error) {
     if (body) throw error;
@@ -438,8 +501,8 @@ async function pingServer(): Promise<void> {
 async function applyPreferences(): Promise<void> {
   const profile = persisted.profile;
   if (!profile) return;
-  const dnsLine = persisted.adBlock ? `DNS = ${profile.gateway || "10.8.0.1"}` : "DNS = 1.1.1.1";
-  const mtuLine = `MTU = ${persisted.gamingMode ? 1280 : 1420}`;
+  const dnsLine = `DNS = ${dnsValue(profile.gateway)}`;
+  const mtuLine = `MTU = ${mtuValue()}`;
   let text = profile.configText;
   text = /^DNS\s*=.*$/m.test(text) ? text.replace(/^DNS\s*=.*$/m, dnsLine) : text.replace(/^(Address\s*=.*)$/m, `$1\n${dnsLine}`);
   text = /^MTU\s*=.*$/m.test(text) ? text.replace(/^MTU\s*=.*$/m, mtuLine) : text.replace(/^(Address\s*=.*)$/m, `$1\n${mtuLine}`);
@@ -526,7 +589,9 @@ async function connect(): Promise<AppState> {
     leak = { checking: false, ipHidden: null, dnsHidden: null, ip: "" };
     lastLeakAt = Date.now() - 17_000; // first check ~3 s after connecting
     if (persisted.profile) persisted.profile.connectedAt = Date.now();
+    persisted.connects += 1;
     save();
+    checkAchievements();
     if (persisted.killSwitch) {
       await tunnel.setKillSwitch(
         true,
@@ -711,6 +776,17 @@ if (!gotLock) {
     void maybeAutoConnect();
     void refreshMe();
     void pingServer();
+    void refreshGeo();
+    if (persisted.overlay) setOverlay(true);
+    setInterval(checkSchedule, 30_000);
+    setTimeout(checkSchedule, 4000);
+    setInterval(() => {
+      if (phase === "connected" && new Date().getHours() < 4 && !persisted.nightOwl) {
+        persisted.nightOwl = true;
+        checkAchievements();
+      }
+    }, 60_000);
+    checkAchievements();
   });
 }
 
@@ -751,22 +827,220 @@ function trayIcon(): Electron.NativeImage {
   return nativeImage.createFromPath(brandFile(`icon-small-${size}.png`, `icon-small-${size}.png`));
 }
 
+let trayKey = "";
+
+/** Tray menu: status line, Connect / Disconnect, ping overlay, open, quit. Rebuilt whenever state changes. */
+function refreshTray(): void {
+  if (!tray) return;
+  const up = phase === "connected";
+  const status = reconnecting
+    ? "Reconnecting…"
+    : up
+      ? `Connected · ${BAKED.serverName}${pingMs !== null ? ` · ${pingMs} ms` : ""}`
+      : phase === "connecting"
+        ? "Connecting…"
+        : phase === "disconnecting"
+          ? "Disconnecting…"
+          : "Not connected";
+  const key = `${status}|${phase}|${Boolean(overlayWindow)}`;
+  if (key === trayKey) return;
+  trayKey = key;
+  tray.setToolTip(`GhostVPN · ${status}`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: status, enabled: false },
+      { type: "separator" },
+      { label: "Connect", enabled: !up && phase !== "connecting" && phase !== "disconnecting", click: () => void connect() },
+      { label: "Disconnect", enabled: up || phase === "connecting" || reconnecting, click: () => void disconnect() },
+      { type: "separator" },
+      { label: "Ping overlay", type: "checkbox", checked: Boolean(overlayWindow), click: (item) => setOverlay(item.checked) },
+      { label: "Open GhostVPN", click: () => { windowRef?.show(); windowRef?.focus(); } },
+      { type: "separator" },
+      { label: "Quit", click: () => app.quit() },
+    ]),
+  );
+}
+
 function createTray(): void {
   tray = new Tray(trayIcon());
-  const refresh = (): void => {
-    tray?.setToolTip(phase === "connected" ? "GhostVPN · connected" : "GhostVPN");
-    tray?.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: phase === "connected" ? "Disconnect" : "Connect", click: () => void (phase === "connected" ? disconnect() : connect()) },
-        { label: "Open GhostVPN", click: () => windowRef?.show() },
-        { type: "separator" },
-        { label: "Quit", click: () => app.quit() },
-      ]),
-    );
-  };
-  refresh();
-  setInterval(refresh, 3000);
+  refreshTray();
+  setInterval(refreshTray, 3000);
   tray.on("click", () => windowRef?.show());
+}
+
+// ----- 1.6: gaming ping overlay (always-on-top mini window) -----
+
+function setOverlay(on: boolean): void {
+  persisted.overlay = on;
+  if (on && !overlayWindow) {
+    const area = screen.getPrimaryDisplay().workArea;
+    const win = new BrowserWindow({
+      width: 196,
+      height: 58,
+      x: area.x + area.width - 216,
+      y: area.y + 24,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      focusable: false,
+      hasShadow: false,
+      title: "GhostVPN ping",
+      webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    win.setAlwaysOnTop(true, "screen-saver");
+    win.setVisibleOnAllWorkspaces(true);
+    if (process.env.GHOSTVPN_DEV === "1") void win.loadURL("http://127.0.0.1:5173/#overlay");
+    else void win.loadFile(path.join(__dirname, "../renderer/index.html"), { hash: "overlay" });
+    win.on("closed", () => {
+      overlayWindow = null;
+      persisted.overlay = false;
+      save();
+      broadcast();
+    });
+    overlayWindow = win;
+    persisted.overlayUsed = true;
+    checkAchievements();
+  } else if (!on && overlayWindow) {
+    overlayWindow.close();
+    overlayWindow = null;
+  }
+  save();
+  broadcast();
+}
+
+// ----- Scheduled VPN: on at start, off at end, acting only when the window changes -----
+
+function checkSchedule(): void {
+  const s = persisted.schedule;
+  if (!s.on) {
+    lastScheduleWant = null;
+    return;
+  }
+  const now = new Date();
+  const want = inWindow(s.start, s.end, now.getHours() * 60 + now.getMinutes());
+  if (lastScheduleWant === null) {
+    lastScheduleWant = want;
+    if (want && phase !== "connected" && phase !== "connecting") void connect();
+    return;
+  }
+  if (want === lastScheduleWant) return;
+  lastScheduleWant = want;
+  if (want && phase !== "connected") {
+    notify("GhostVPN schedule", "Connecting as scheduled.");
+    void connect();
+  } else if (!want && phase === "connected") {
+    notify("GhostVPN schedule", "Disconnecting as scheduled.");
+    void disconnect();
+  }
+}
+
+// ----- Live map: rough location from the public IP, only while the VPN is off -----
+
+async function refreshGeo(): Promise<void> {
+  if (phase === "connected" || phase === "connecting") return;
+  for (const url of ["https://ipwho.is/", "https://ipapi.co/json/"]) {
+    try {
+      const response = await fetch(url, { headers: { "User-Agent": "GhostVPN" }, signal: AbortSignal.timeout(8000) });
+      if (!response.ok) continue;
+      const json = (await response.json()) as { latitude?: number; longitude?: number; city?: string };
+      if (typeof json.latitude === "number" && typeof json.longitude === "number") {
+        persisted.home = { lat: json.latitude, lon: json.longitude, city: String(json.city ?? "") };
+        save();
+        broadcast();
+        return;
+      }
+    } catch {
+      // Try the next service.
+    }
+  }
+}
+
+// ----- Achievements -----
+
+function checkAchievements(): void {
+  const keys = Object.keys(persisted.usageDaily).sort();
+  const daily: Array<[string, number]> = [];
+  for (let back = 29; back >= 0; back -= 1) {
+    const key = dayKey(back);
+    daily.push([key, persisted.usageDaily[key] ?? 0]);
+  }
+  const progress = {
+    connects: persisted.connects,
+    totalBytes: keys.reduce((sum, key) => sum + (persisted.usageDaily[key] ?? 0), 0),
+    adsBlocked: blockedTotal,
+    streakDays: streak(daily),
+    speedTests: persisted.speedTests,
+    invites: persisted.invites,
+    nightOwl: persisted.nightOwl,
+    overlay: persisted.overlayUsed,
+    scheduled: persisted.schedule.on,
+    family: persisted.filters.family || persisted.filters.safeSearch,
+    themed: persisted.theme !== "violet",
+    boosted: persisted.speedBoost,
+  };
+  const now = unlocked(progress);
+  const fresh = now.filter((id) => !persisted.achievements.includes(id));
+  if (!fresh.length) return;
+  persisted.achievements = [...persisted.achievements, ...fresh];
+  save();
+  const first = ACHIEVEMENTS.find((a) => a.id === fresh[0]);
+  if (first) notify("Achievement unlocked", `${first.emoji} ${first.title}`);
+  broadcast();
+}
+
+// ----- Backup and restore -----
+
+const NOT_BACKED_UP = new Set(["adminToken", "profile", "lockSalt", "lockHash", "wantOn"]);
+
+async function exportBackup(includeKey: boolean): Promise<string | null> {
+  const target = await dialog.showSaveDialog(windowRef ?? undefined!, {
+    title: "Save GhostVPN backup",
+    defaultPath: path.join(app.getPath("documents"), "ghostvpn-backup.json"),
+    filters: [{ name: "GhostVPN backup", extensions: ["json"] }],
+  });
+  if (target.canceled || !target.filePath) return null;
+  const settings: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(persisted)) if (!NOT_BACKED_UP.has(key)) settings[key] = value;
+  const out: Record<string, unknown> = { app: "GhostVPN", format: 1, platform: "windows", exportedAt: Date.now(), settings };
+  if (includeKey && persisted.profile) {
+    out.tunnel = persisted.profile.configText;
+    out.serverName = persisted.profile.name;
+    const keys = path.join(app.getPath("userData"), "device-keys.json");
+    if (fs.existsSync(keys)) out.deviceKeys = JSON.parse(fs.readFileSync(keys, "utf8"));
+  }
+  fs.writeFileSync(target.filePath, JSON.stringify(out, null, 2), { mode: 0o600 });
+  return target.filePath;
+}
+
+async function importBackup(): Promise<boolean> {
+  const picked = await dialog.showOpenDialog(windowRef ?? undefined!, { title: "Restore GhostVPN backup", properties: ["openFile"], filters: [{ name: "GhostVPN backup", extensions: ["json"] }] });
+  if (picked.canceled || !picked.filePaths[0]) return false;
+  const json = JSON.parse(fs.readFileSync(picked.filePaths[0], "utf8")) as Record<string, unknown>;
+  if (json.app !== "GhostVPN") throw new InviteError("That isn't a GhostVPN backup.");
+  const settings = (json.settings ?? {}) as Record<string, unknown>;
+  const allowed = new Set(Object.keys(defaults));
+  for (const [key, value] of Object.entries(settings)) {
+    if (allowed.has(key) && !NOT_BACKED_UP.has(key) && value !== null && typeof value === typeof (defaults as Record<string, unknown>)[key]) {
+      (persisted as Record<string, unknown>)[key] = value;
+    }
+  }
+  const tunnelText = typeof json.tunnel === "string" ? json.tunnel : "";
+  if (tunnelText.includes("[Interface]") && tunnelText.includes("PrivateKey")) {
+    const parsed = parseWgConfig(tunnelText);
+    if (parsed.valid) {
+      persisted.profile = { id: "ghostvpn", name: String(json.serverName || BAKED.serverName), endpoint: parsed.endpoint, gateway: parsed.gateway, fullTunnel: parsed.fullTunnel, configText: tunnelText };
+      if (json.deviceKeys) fs.writeFileSync(path.join(app.getPath("userData"), "device-keys.json"), JSON.stringify(json.deviceKeys), { mode: 0o600 });
+    }
+  }
+  save();
+  await applyPreferences();
+  if (persisted.overlay !== Boolean(overlayWindow)) setOverlay(persisted.overlay);
+  lastScheduleWant = null;
+  void refreshMe();
+  broadcast();
+  return true;
 }
 
 async function runCommand(name: string, payload: Record<string, unknown>): Promise<unknown> {
@@ -855,6 +1129,31 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
     const id = String(payload.id || "").replace(/[^A-Za-z0-9_-]/g, "");
     return adminRequest(`/v1/admin/peers/${id}/${name}`, "POST", {});
   }
+  if (name === "peerAction") {
+    const id = String(payload.id || "").replace(/[^0-9]/g, "");
+    const action = String(payload.action || "");
+    if (!["disconnect", "resume", "ban", "unban"].includes(action)) throw new InviteError("Unknown action.");
+    return adminRequest(`/v1/admin/peers/${id}/${action}`, "POST", {});
+  }
+  if (name === "filters") {
+    const config = persisted.profile?.configText;
+    if (!config) throw new InviteError("Connect once first.");
+    const body = {
+      family: Boolean(payload.family),
+      safeSearch: Boolean(payload.safeSearch),
+      malware: Boolean(payload.malware),
+      adblock: persisted.adBlock || persisted.ghostMode,
+    };
+    const reply = await requestPinned(invite(), os.hostname(), { path: "/v1/me/filters", method: "POST", json: body, headers: deviceHeaders(config, "POST", "/v1/me/filters") });
+    const f = (reply.filters ?? body) as Record<string, unknown>;
+    persisted.filters = { family: Boolean(f.family), safeSearch: Boolean(f.safeSearch), malware: Boolean(f.malware) };
+    if (persisted.filters.family || persisted.filters.safeSearch) persisted.dnsMode = "ghost";
+    await applyPreferences();
+    save();
+    checkAchievements();
+    broadcast();
+    return snapshot();
+  }
   if (name === "editPeer") {
     const id = String(payload.id || "").replace(/[^A-Za-z0-9_-]/g, "");
     const body: Record<string, unknown> = {};
@@ -867,7 +1166,11 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
     return runLeak();
   }
   if (name === "speed") {
-    return speedTest();
+    const result = await speedTest();
+    persisted.speedTests += 1;
+    save();
+    checkAchievements();
+    return result;
   }
   return snapshot();
 }
@@ -878,7 +1181,64 @@ async function localCommand(name: string, payload: Record<string, unknown>): Pro
     const theme = String(payload.theme || "violet");
     if (theme === "violet" || theme === "ember" || theme === "ice") persisted.theme = theme;
     save();
+    checkAchievements();
     broadcast();
+    return snapshot();
+  }
+  if (name === "dns") {
+    const mode = String(payload.mode || "ghost") as DnsMode;
+    if (!["ghost", "cloudflare", "quad9", "google", "custom"].includes(mode)) throw new InviteError("Unknown DNS option.");
+    persisted.dnsMode = mode;
+    persisted.customDns = String(payload.custom ?? persisted.customDns).slice(0, 64);
+    await applyPreferences();
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "boost") {
+    persisted.speedBoost = Boolean(payload.enabled);
+    await applyPreferences();
+    save();
+    checkAchievements();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "schedule") {
+    const clamp = (v: unknown, d: number): number => ((Math.round(Number(v ?? d)) % 1440) + 1440) % 1440;
+    persisted.schedule = { on: Boolean(payload.on), start: clamp(payload.start, persisted.schedule.start), end: clamp(payload.end, persisted.schedule.end) };
+    lastScheduleWant = null;
+    save();
+    checkSchedule();
+    checkAchievements();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "overlay") {
+    setOverlay(Boolean(payload.enabled));
+    return snapshot();
+  }
+  if (name === "open") {
+    const url = String(payload.url || "");
+    if (url === "https://ghostflix.uk" || url === "https://ghostgames.app/ghostgames/") await shell.openExternal(url);
+    return snapshot();
+  }
+  if (name === "invited") {
+    persisted.invites += 1;
+    save();
+    checkAchievements();
+    return snapshot();
+  }
+  if (name === "backupSave") {
+    const file = await exportBackup(Boolean(payload.includeKey));
+    return { saved: file };
+  }
+  if (name === "backupLoad") {
+    const ok = await importBackup();
+    return { restored: ok, state: snapshot() };
+  }
+  if (name === "blocked") {
+    blockedTotal = Math.max(blockedTotal, Number(payload.total) || 0);
+    checkAchievements();
     return snapshot();
   }
   if (name === "dropAlerts") {

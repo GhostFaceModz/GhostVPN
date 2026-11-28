@@ -7,11 +7,14 @@ import com.wireguard.config.Config
 import java.io.ByteArrayInputStream
 
 class TunnelController private constructor(context: Context) {
+    private val app = context.applicationContext
     private val backend = GoBackend(context.applicationContext)
     private val tunnel = object : Tunnel {
         override fun getName(): String = "ghostvpn"
 
         override fun onStateChange(newState: Tunnel.State) {
+            // Notification, tile and widget follow the tunnel no matter who changed it.
+            try { VpnStatus.onState(app, newState == Tunnel.State.UP) } catch (_: Exception) {}
             listener?.invoke(newState)
         }
     }

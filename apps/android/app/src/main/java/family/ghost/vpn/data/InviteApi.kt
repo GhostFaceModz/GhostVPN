@@ -149,3 +149,23 @@ fun publicIp(): String {
         return response.body?.string().orEmpty().trim()
     }
 }
+
+data class GeoSpot(val lat: Double, val lon: Double, val city: String)
+
+/** Rough location from the public IP (city level), for the live map. Only asked while the VPN is off. */
+fun geoLookup(): GeoSpot? {
+    val client = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build()
+    for (url in listOf("https://ipwho.is/", "https://ipapi.co/json/")) {
+        try {
+            client.newCall(Request.Builder().url(url).header("User-Agent", "GhostVPN").build()).execute().use { response ->
+                if (!response.isSuccessful) return@use
+                val json = org.json.JSONObject(response.body?.string().orEmpty())
+                val lat = json.optDouble("latitude", Double.NaN)
+                val lon = json.optDouble("longitude", Double.NaN)
+                if (!lat.isNaN() && !lon.isNaN()) return GeoSpot(lat, lon, json.optString("city"))
+            }
+        } catch (_: Exception) {
+        }
+    }
+    return null
+}

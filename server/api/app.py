@@ -39,7 +39,7 @@ PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}={0,2}$")
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_BODY = 8192
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 AVATARS = {"ghost", "reaper", "skull", "bat", "moon", "flame", "bolt", "star", "crown", "gem", "cat", "fox"}
 
 
@@ -455,6 +455,19 @@ def is_private_ip(ip: str) -> bool:
         return False
 
 
+def _recent(seen: Any, window: float = 180.0) -> bool:
+    if not seen:
+        return False
+    try:
+        stamp = datetime.fromisoformat(str(seen).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return time.time() - stamp < window
+
+
+FILTER_KEYS = ("adblock", "family", "safeSearch", "malware")
+
+
 class ProfileStore:
     """Per-device extras: display name, avatar, admin flag, monthly data cap."""
 
@@ -671,6 +684,20 @@ class App:
             if "capGb" in fields:
                 self.enforce_caps(force=True)
             return {"ok": True, "peer": next((r for r in self._peer_rows() if r["clientId"] == client_id), None)}
+        if route == "/v1/me/filters" and method == "GET":
+            return self._filters(self._device(headers, method, route))
+        if route == "/v1/me/filters" and method == "POST":
+            client_id = self._device(headers, method, route)
+            return self._set_filters(client_id, self._json(body))
+        if route == "/v1/admin/online" and method == "GET":
+            self._require_admin(headers, method, route)
+            return {"online": [r for r in self._peer_rows() if r.get("online")]}
+        if route.startswith("/v1/admin/peers/") and method == "POST" and route.split("/")[-1] in (
+            "disconnect", "resume", "ban", "unban"
+        ):
+            viewer = self._require_admin(headers, method, route)
+            parts = route.split("/")
+            return self._peer_action(parts[-2], parts[-1], viewer)
         if route == "/v1/redeem" and method == "POST":
             self.limiter.check(client_ip)
             return self._redeem(self._json(body))
@@ -803,6 +830,8 @@ class App:
             "capGb": profile.get("capGb") or 0,
             "monthBytes": row.get("monthBytes") or 0,
             "capped": bool(profile.get("capped")),
+            "paused": bool(profile.get("paused")),
+            "banned": bool(profile.get("banned")),
         }
 
     def _month_usage(self, client_id: str, total: int) -> int:
@@ -835,12 +864,98 @@ class App:
                     self.profiles.update(client_id, capped=True)
                 except Exception:
                     pass
-            elif profile.get("capped") and not over:
+            elif profile.get("capped") and not over and not (profile.get("paused") or profile.get("banned")):
                 try:
                     self.wg.set_enabled(client_id, True)
                     self.profiles.update(client_id, capped=False)
                 except Exception:
                     pass
+
+    def _peer_action(self, client_id: str, action: str, viewer: str) -> dict[str, Any]:
+        """Reversible admin controls. The peer and its config stay; only its tunnel is switched."""
+        if not client_id.isdigit():
+            raise ApiError(400, "bad_request", "Unknown device.")
+        if viewer and viewer == client_id and action in ("disconnect", "ban"):
+            raise ApiError(400, "self", "You can't disconnect or ban the device you're using.")
+        if action == "disconnect":
+            self.wg.set_enabled(client_id, False)
+            self.profiles.update(client_id, paused=True)
+        elif action == "ban":
+            self.wg.set_enabled(client_id, False)
+            self.profiles.update(client_id, banned=True, paused=False)
+        else:  # resume / unban
+            changes: dict[str, Any] = {"paused": False}
+            if action == "unban":
+                changes["banned"] = False
+            self.profiles.update(client_id, **changes)
+            profile = self.profiles.get(client_id)
+            if not profile.get("banned") and not profile.get("capped"):
+                self.wg.set_enabled(client_id, True)
+        return {"ok": True, "peer": next((r for r in self._peer_rows(viewer) if r["clientId"] == client_id), None)}
+
+    def _adguard(self, path: str, payload: dict[str, Any] | None = None) -> Any:
+        if not self.settings.adguard_url:
+            raise ApiError(503, "no_dns", "Family filters aren't available on this server.")
+        token = base64.b64encode(
+            f"{self.settings.adguard_username}:{self.settings.adguard_password}".encode("utf-8")
+        ).decode("ascii")
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.settings.adguard_url}{path}",
+            data=data,
+            method="GET" if data is None else "POST",
+            headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=6) as response:
+                raw = response.read().decode("utf-8")
+        except urllib.error.URLError as exc:
+            raise ApiError(502, "dns_unavailable", "The server's DNS filter didn't answer.") from exc
+        return json.loads(raw) if raw.strip().startswith(("{", "[")) else raw
+
+    def _client_address(self, client_id: str) -> str:
+        for item in self.wg.list_clients():
+            if str(item.get("id")) == str(client_id):
+                return str(item.get("ipv4Address") or "")
+        raise ApiError(404, "unknown_device", "This device isn't on the server any more.")
+
+    def _filters(self, client_id: str) -> dict[str, Any]:
+        stored = self.profiles.get(client_id).get("filters") or {}
+        out = {"adblock": True, "family": False, "safeSearch": False, "malware": True}
+        out.update({k: bool(stored[k]) for k in FILTER_KEYS if k in stored})
+        return {"ok": True, "filters": out, "dns": "10.8.0.1"}
+
+    def _set_filters(self, client_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        current = self._filters(client_id)["filters"]
+        for key in FILTER_KEYS:
+            if key in data:
+                current[key] = bool(data[key])
+        address = self._client_address(client_id)
+        name = f"ghostvpn-{client_id}"
+        settings = {
+            "name": name,
+            "ids": [address],
+            "use_global_settings": False,
+            "filtering_enabled": current["adblock"],
+            "parental_enabled": current["family"],
+            "safebrowsing_enabled": current["malware"],
+            "safe_search": {
+                "enabled": current["safeSearch"] or current["family"],
+                "bing": True, "duckduckgo": True, "ecosia": True, "google": True,
+                "pixabay": True, "yandex": True, "youtube": True,
+            },
+            "use_global_blocked_services": True,
+            "tags": [],
+            "upstreams": [],
+        }
+        existing = self._adguard("/control/clients") or {}
+        names = {c.get("name") for c in (existing.get("clients") or [])}
+        if name in names:
+            self._adguard("/control/clients/update", {"name": name, "data": settings})
+        else:
+            self._adguard("/control/clients/add", settings)
+        self.profiles.update(client_id, filters=current)
+        return {"ok": True, "filters": current, "dns": "10.8.0.1"}
 
     def maybe_auto_admin(self, client_id: str, device_name: str) -> None:
         names = [n.strip().lower() for n in self.settings.auto_admin_names.split(",") if n.strip()]
@@ -956,6 +1071,10 @@ class App:
                     "transferRx": live_row.get("transferRx"),
                     "transferTx": live_row.get("transferTx"),
                     "lastHandshake": live_row.get("latestHandshakeAt"),
+                    "online": _recent(live_row.get("latestHandshakeAt")),
+                    "address": live_row.get("ipv4Address") or "",
+                    "paused": bool(profile.get("paused")),
+                    "banned": bool(profile.get("banned")),
                 }
             )
         return rows

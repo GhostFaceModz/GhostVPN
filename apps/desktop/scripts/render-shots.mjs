@@ -61,12 +61,21 @@ async function shot(file, clip) {
   fs.writeFileSync(file, Buffer.from(data, "base64"));
 }
 
-for (const name of ["home", "home-off", "stats", "invite", "admin", "settings", "servers", "split", "profile", "peer", "lock", "ember", "ice", "welcome", "reconnecting", "update"]) {
+for (const name of ["home", "home-off", "stats", "invite", "admin", "settings", "servers", "split", "profile", "peer", "lock", "ember", "ice", "welcome", "reconnecting", "update",
+  "dns", "schedule", "backup", "achievements", "peer-paused", "overlay"]) {
   await open(`preview=${name}`);
   await evaluate("document.getAnimations().forEach(a => { a.pause(); a.currentTime = 2600; }); true");
   await sleep(100);
   await shot(path.join(out, `desktop-${name}.png`));
   console.log("shot", name);
+}
+// The lower half of the longer pages.
+for (const name of ["home", "settings", "admin"]) {
+  await open(`preview=${name}`);
+  await evaluate("document.getAnimations().forEach(a => { a.pause(); a.currentTime = 2600; }); const p = document.querySelector('.panel'); p.scrollTop = p.scrollHeight; true");
+  await sleep(150);
+  await shot(path.join(out, `desktop-${name}-more.png`));
+  console.log("shot", name, "more");
 }
 
 // Frame-exact animation capture: pause every animation and set its clock.

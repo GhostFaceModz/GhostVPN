@@ -82,6 +82,7 @@ class InviteApiTest(unittest.TestCase):
             server_name="GhostVPN London",
             cert_sha256="ab" * 32,
             data_path=Path(self.tmp.name) / "invites.json",
+            profiles_path=Path(self.tmp.name) / "profiles.json",
         )
         self.store = api.InviteStore(self.settings.data_path)
         self.wg = FakeWg()
@@ -212,6 +213,83 @@ class InviteApiTest(unittest.TestCase):
                 self.assertIn(b"ghostvpn-api", response.read())
         finally:
             server.shutdown()
+
+
+class AdminControlsTest(unittest.TestCase):
+    """1.6 admin controls: disconnect/resume, ban/unban, who's online, filters."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        settings = api.Settings(
+            wg_easy_url="http://wg-easy:51821", wg_easy_username="g", wg_easy_password="p",
+            admin_token="admin-token", public_host="203.0.113.10", public_api_port=8443, wg_port=51820,
+            server_name="GhostVPN London", cert_sha256="ab" * 32,
+            data_path=Path(self.tmp.name) / "invites.json", profiles_path=Path(self.tmp.name) / "profiles.json",
+        )
+        self.store = api.InviteStore(settings.data_path)
+        self.wg = FakeWg()
+        self.enabled: dict[str, bool] = {}
+        self.wg.set_enabled = lambda cid, on: self.enabled.__setitem__(cid, on)  # type: ignore[attr-defined]
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        self.wg.list_clients = lambda: [  # type: ignore[attr-defined]
+            {"id": 1, "ipv4Address": "10.8.0.2", "enabled": self.enabled.get("1", True), "latestHandshakeAt": now,
+             "transferRx": 10, "transferTx": 5},
+            {"id": 2, "ipv4Address": "10.8.0.3", "enabled": True, "latestHandshakeAt": "2020-01-01T00:00:00Z"},
+        ]
+        self.app = api.App(settings, self.store, self.wg, limiter=api.RateLimiter(limit=100))
+        _, group = self.admin("POST", "/v1/admin/groups", b'{"label":"friends","maxDevices":5}')
+        for name, key in (("Phone", "A" * 42 + "E="), ("Laptop", "A" * 42 + "I=")):
+            self.app.handle("POST", "/v1/enroll", {}, json.dumps({"code": group["code"], "deviceName": name, "publicKey": key}).encode(), "1.2.3.4")
+        self.calls: list[tuple[str, object]] = []
+        self.app._adguard = lambda path, payload=None: (self.calls.append((path, payload)) or {"clients": []})  # type: ignore[method-assign]
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def admin(self, method: str, path: str, body: bytes = b"") -> tuple[int, dict]:
+        return self.app.handle(method, path, {"Authorization": "Bearer admin-token"}, body, "127.0.0.1")
+
+    def test_online_and_disconnect_resume(self) -> None:
+        status, online = self.admin("GET", "/v1/admin/online")
+        self.assertEqual(status, 200)
+        self.assertEqual([p["clientId"] for p in online["online"]], ["1"])
+        self.assertEqual(online["online"][0]["address"], "10.8.0.2")
+        status, out = self.admin("POST", "/v1/admin/peers/1/disconnect")
+        self.assertEqual(status, 200, out)
+        self.assertFalse(self.enabled["1"])
+        self.assertTrue(out["peer"]["paused"])
+        self.app.enforce_caps(force=True)
+        self.assertFalse(self.enabled["1"])
+        status, out = self.admin("POST", "/v1/admin/peers/1/resume")
+        self.assertTrue(self.enabled["1"])
+        self.assertFalse(out["peer"]["paused"])
+
+    def test_ban_unban_keeps_record(self) -> None:
+        self.admin("POST", "/v1/admin/peers/2/ban")
+        self.assertFalse(self.enabled["2"])
+        self.admin("POST", "/v1/admin/peers/2/resume")
+        self.assertFalse(self.enabled["2"], "resume must not lift a ban")
+        _, out = self.admin("POST", "/v1/admin/peers/2/unban")
+        self.assertTrue(self.enabled["2"])
+        self.assertFalse(out["peer"]["banned"])
+        self.assertEqual(self.wg.deleted, [])
+
+    def test_rename_and_cap(self) -> None:
+        status, out = self.admin("POST", "/v1/admin/peers/2/profile", b'{"displayName":"Sam laptop","capGb":10}')
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["peer"]["displayName"], "Sam laptop")
+        self.assertEqual(out["peer"]["capGb"], 10)
+
+    def test_filters_write_adguard_client(self) -> None:
+        out = self.app._set_filters("1", {"family": True})
+        self.assertTrue(out["filters"]["family"])
+        path, payload = self.calls[-1]
+        self.assertEqual(path, "/control/clients/add")
+        self.assertEqual(payload["ids"], ["10.8.0.2"])
+        self.assertTrue(payload["parental_enabled"])
+        self.assertTrue(payload["safe_search"]["enabled"])
+        self.assertTrue(self.app._filters("1")["filters"]["family"])
 
 
 class DeviceAuthTest(unittest.TestCase):

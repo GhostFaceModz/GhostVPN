@@ -118,7 +118,56 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
             now.phase == Phase.Idle || now.phase == Phase.Error -> if (now.hasProfile) connect() else viewModel.retrySetup { connect() }
         }
     }
-    LaunchedEffect(tab) { if (tab == Tab.Admin) viewModel.refreshPeers() }
+    LaunchedEffect(tab) {
+        if (tab == Tab.Admin) viewModel.refreshPeers()
+        if (tab == Tab.Stats) viewModel.loadTraffic()
+    }
+    LaunchedEffect(state.toast) {
+        val text = state.toast ?: return@LaunchedEffect
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        viewModel.toastShown()
+    }
+
+    // Gaming ping overlay: Android asks the user once for "Display over other apps".
+    val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Settings.canDrawOverlays(context)) viewModel.setOverlay(true)
+        else Toast.makeText(context, "Allow \"Display over other apps\" for the ping overlay.", Toast.LENGTH_LONG).show()
+    }
+    fun setOverlay(on: Boolean) {
+        if (on && !Settings.canDrawOverlays(context)) {
+            overlayLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+        } else {
+            viewModel.setOverlay(on)
+        }
+    }
+    val usageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { viewModel.loadTraffic() }
+
+    // Backup and restore through the system file picker.
+    var backupWithKey by rememberSaveable { mutableStateOf(false) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(viewModel.exportBackup(backupWithKey).toByteArray()) }
+                Toast.makeText(context, "Backup saved", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(context, "Couldn't save the backup.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = try { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (_: Exception) { null }
+            if (text != null && text.length < 2_000_000) viewModel.importBackup(text)
+            else Toast.makeText(context, "Couldn't read that file.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun openUrl(url: String) {
+        if (url != GHOSTFLIX_URL && url != GHOSTGAMES_URL) return
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {
+            Toast.makeText(context, "No browser found.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun share() {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(
@@ -126,6 +175,7 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
             "Join my GhostVPN. Install the app from $DOWNLOAD_LINK and open it. It connects by itself.",
         )
         context.startActivity(Intent.createChooser(send, "Invite a friend"))
+        viewModel.noteInvite()
     }
 
     val actions = GhostActions(
@@ -163,6 +213,24 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
         checkUpdate = viewModel::checkUpdate,
         downloadUpdate = viewModel::downloadUpdate,
         finishTour = viewModel::finishTour,
+        peerAction = viewModel::peerAction,
+        setDns = viewModel::setDns,
+        setFilters = viewModel::setFilters,
+        setSpeedBoost = viewModel::setSpeedBoost,
+        setSchedule = viewModel::setSchedule,
+        setOverlay = ::setOverlay,
+        loadTraffic = viewModel::loadTraffic,
+        openUsageAccess = {
+            try { usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (_: Exception) {
+                Toast.makeText(context, "Open Settings > Apps > Special access > Usage access.", Toast.LENGTH_LONG).show()
+            }
+        },
+        openUrl = ::openUrl,
+        exportBackup = { withKey ->
+            backupWithKey = withKey
+            saveLauncher.launch("GhostVPN-backup-${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.UK).format(java.util.Date())}.json")
+        },
+        importBackup = { openLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
     )
 
     GhostScaffold(state, tab, ::openTab, actions)

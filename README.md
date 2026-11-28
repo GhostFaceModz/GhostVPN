@@ -6,21 +6,50 @@
 
 A private WireGuard tunnel for you and a few friends. It is not a public VPN service. The server is a small Ubuntu VM you control. The Windows and Android apps are a friendly front door: one big connect button, and they drive the official WireGuard tunnel instead of inventing their own cryptography.
 
-The app connects automatically when you open it. Version 1.5 adds a floating glass dock (Android) and glass rail (Windows) with a sliding active pill and page transitions, a full-width layout that fills phones and unfolded foldables, auto-reconnect with drop and back alerts, a server picker with live ping, split tunnelling, friend profiles with avatars and per-friend data caps, usage history charts, Ember, Ice and Violet reaper themes, an app lock, one-tap updates, and admin that unlocks itself on your own devices. It also fixes "IP Visible" showing while connected and the London ping showing "—".
+The app connects automatically when you open it. Version 1.6 adds a live map (an animated globe with your route to London), a gaming ping overlay (a floating meter on Android, an always-on-top mini window on Windows), more admin controls (see who's online, rename, per-friend data caps, and reversible disconnect and ban), a Disconnect button on the Android "Connected" notification and in the Windows tray menu, a scheduled VPN, custom DNS with per-device family filters on your own AdGuard, per-app (Android) and per-day traffic, speed boost (MTU tuning), achievements, backup and restore, and shortcuts to GhostFlix and GhostGames.
+
+Version 1.5 added the floating glass dock (Android) and glass rail (Windows), a full-width layout for phones and unfolded foldables, auto-reconnect with drop alerts, a server picker, split tunnelling, friend profiles, usage history, reaper themes, an app lock, one-tap updates and admin that unlocks itself on your own devices.
 
 ![Home on Windows](docs/screenshots/desktop-home.png)
 
 ## Downloads
 
-Get **v1.5.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.5.0 links.
+Get **v1.6.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.6.0 links.
 
-- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.5.0.exe) · [v1.5.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.5.0/GhostVPN-Setup-1.5.0.exe)
-- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.5.0.apk) · [v1.5.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.5.0/GhostVPN-1.5.0.apk)
-- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.5.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.5.0/ghostvpn-server.tar.gz)
+- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.6.0.exe) · [v1.6.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.6.0/GhostVPN-Setup-1.6.0.exe)
+- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.6.0.apk) · [v1.6.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.6.0/GhostVPN-1.6.0.apk)
+- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.6.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.6.0/ghostvpn-server.tar.gz)
 
 ## Screenshots
 
 These are renders of the real app code (Electron renderer in headless Chrome; Android Compose screens through Robolectric and Roborazzi) filled with sample numbers.
+
+New in 1.6: the live map, admin controls, DNS and family filters, per-app traffic, achievements and the ping overlay.
+
+<p>
+  <img src="docs/screenshots/android-live-map.gif" alt="Android live map: route from you to London" width="420">
+</p>
+<p>
+  <img src="docs/screenshots/android-home-map.png" alt="Android home with the live map and GhostFlix and GhostGames shortcuts" width="200">
+  <img src="docs/screenshots/android-admin-devices.png" alt="Android admin: online now, paused and banned devices" width="200">
+  <img src="docs/screenshots/android-peer-controls.png" alt="Android: disconnect, ban or remove a device" width="200">
+  <img src="docs/screenshots/android-dns-filters.png" alt="Android DNS and family filters" width="200">
+</p>
+<p>
+  <img src="docs/screenshots/android-stats-apps.png" alt="Android data by app" width="200">
+  <img src="docs/screenshots/android-schedule.png" alt="Android VPN schedule" width="200">
+  <img src="docs/screenshots/android-achievements.png" alt="Android achievements" width="200">
+</p>
+<p>
+  <img src="docs/screenshots/android-fold-home-map.png" alt="Galaxy Z Fold unfolded: home with the live map" width="640">
+</p>
+<p>
+  <img src="docs/screenshots/desktop-home-1.6.png" alt="Windows home with the live map" width="420">
+  <img src="docs/screenshots/desktop-admin-1.6.png" alt="Windows admin with online now, disconnect and ban" width="420">
+  <img src="docs/screenshots/desktop-dns.png" alt="Windows DNS and family filters" width="420">
+  <img src="docs/screenshots/desktop-achievements.png" alt="Windows achievements" width="420">
+  <img src="docs/screenshots/desktop-ping-overlay.png" alt="Windows always-on-top ping overlay over a game" width="420">
+</p>
 
 The glass navigation: the gradient pill slides to the tab you pick, the icon bounces and the label fades in.
 
@@ -112,15 +141,15 @@ Android on an unfolded Galaxy Z Fold5 (about 830 dp wide): the layout fills the 
 ### Windows
 
 1. Nothing else to install. The installer includes WireGuard's own signed tunnel files, so you do not need the WireGuard app.
-2. Download `GhostVPN-Setup-1.5.0.exe` and open it.
+2. Download `GhostVPN-Setup-1.6.0.exe` and open it.
 3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
 4. Windows asks for administrator permission once, at install, and each time GhostVPN opens (it needs it to start the tunnel). The app enrols itself and connects when it opens. No invite, no QR code.
 
 ### Android
 
-1. Download `GhostVPN-1.5.0.apk` in Chrome.
+1. Download `GhostVPN-1.6.0.apk` in Chrome.
 2. If Android asks, allow installs from the browser.
-3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: GhostVPN 1.4 and later are signed with GhostVPN's own release key, so 1.5.0 installs over 1.4.0, and later updates install over it (Settings, Updates).
+3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: GhostVPN 1.4 and later are signed with GhostVPN's own release key, so 1.6.0 installs over 1.5.0 and 1.4.0, and later updates install over it (Settings, Updates).
 4. Open GhostVPN. It enrols itself and connects. Android asks for VPN permission once: tap OK. No invite, no QR code, no WireGuard app.
 
 ### Server
@@ -240,7 +269,7 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Download [GhostVPN-Setup-1.5.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.5.0.exe) from the release. Nothing else needs installing.
+Download [GhostVPN-Setup-1.6.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.6.0.exe) from the release. Nothing else needs installing.
 
 Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
@@ -269,7 +298,7 @@ npm run pack:win
 
 ## 6. Android app
 
-Download [GhostVPN-1.5.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.5.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
+Download [GhostVPN-1.6.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.6.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
 
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 

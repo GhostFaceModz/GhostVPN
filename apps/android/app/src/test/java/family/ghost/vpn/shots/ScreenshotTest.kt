@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.core.app.ApplicationProvider
@@ -92,7 +94,20 @@ abstract class ShotsBase(private val width: String) {
         myName = "Zane",
         myAvatar = "reaper",
         tourDone = true,
-        version = "1.5.0",
+        version = "1.6.0",
+        homeLat = 53.48, homeLon = -2.24, homeCity = "Manchester",
+        achievements = setOf("first", "gb1", "ads1k", "speed", "night", "style", "boost"),
+        speedBoost = true, mtu = 1440, scheduleOn = true, scheduleStart = 22 * 60, scheduleEnd = 7 * 60, overlay = true,
+        familyFilter = true, safeSearch = true,
+        trafficAccess = true,
+        appTraffic = listOf(
+            family.ghost.vpn.data.AppTraffic("com.google.android.youtube", "YouTube", 612_000_000),
+            family.ghost.vpn.data.AppTraffic("com.netflix.mediaclient", "Netflix", 401_000_000),
+            family.ghost.vpn.data.AppTraffic("com.android.chrome", "Chrome", 128_000_000),
+            family.ghost.vpn.data.AppTraffic("com.discord", "Discord", 64_000_000),
+            family.ghost.vpn.data.AppTraffic("com.spotify.music", "Spotify", 38_000_000),
+            family.ghost.vpn.data.AppTraffic("com.whatsapp", "WhatsApp", 12_000_000),
+        ),
         servers = listOf(ServerView(ServerEntry("london", "London", "United Kingdom", "server", 51820, "GB"), pingMs = 18)),
         blockedSeries = listOf(12, 8, 5, 3, 2, 2, 4, 9, 22, 41, 38, 35, 44, 52, 47, 39, 42, 58, 66, 71, 63, 49, 31, 20),
         usageDaily = (1..14).map { String.format("2026-11-%02d", it + 14) to listOf(0L, 220, 410, 180, 960, 1300, 640, 300, 0, 880, 1500, 1100, 720, 1340)[it - 1] * 1_000_000L },
@@ -106,19 +121,73 @@ abstract class ShotsBase(private val width: String) {
         ),
         peers = listOf(
             Peer("2", "SM-F946B", 1_420_000_000, online = true, blocked = false, displayName = "Zane", avatar = "reaper", admin = true, monthBytes = 1_420_000_000, you = true),
-            Peer("4", "Pixel 8", 312_000_000, online = true, blocked = false, displayName = "Maya", avatar = "cat", capGb = 25.0, monthBytes = 9_100_000_000),
+            Peer("4", "Pixel 8", 312_000_000, online = true, blocked = false, displayName = "Maya", avatar = "cat", capGb = 25.0, monthBytes = 9_100_000_000, address = "10.8.0.3"),
             Peer("5", "DESKTOP-MG0PI17", 128_000_000, online = false, blocked = false, displayName = "Zane PC", avatar = "bolt", admin = true, monthBytes = 3_300_000_000),
-            Peer("7", "Galaxy A54", 64_000_000, online = true, blocked = false, displayName = "Luis", avatar = "fox", capGb = 10.0, monthBytes = 10_200_000_000, capped = true),
+            Peer("7", "Galaxy A54", 64_000_000, online = true, blocked = false, displayName = "Luis", avatar = "fox", capGb = 10.0, monthBytes = 10_200_000_000, capped = true, address = "10.8.0.6"),
+            Peer("8", "iPad", 9_000_000, online = false, blocked = false, displayName = "Sam", avatar = "moon", monthBytes = 120_000_000, paused = true, address = "10.8.0.7"),
+            Peer("9", "Unknown laptop", 0, online = false, blocked = false, displayName = "", avatar = "skull", monthBytes = 0, banned = true, address = "10.8.0.8"),
         ),
     )
 
-    private fun shot(name: String, state: UiState, tab: Tab, sheet: Sheet? = null, theme: GhostTheme = GhostTheme.Violet) {
+    private fun shot(name: String, state: UiState, tab: Tab, sheet: Sheet? = null, theme: GhostTheme = GhostTheme.Violet, scrollTo: String? = null, extraPx: Float = 0f) {
         assumeTrue(out.isNotBlank())
         Ghost.theme = theme
-        compose.setContent { GhostScaffold(state.copy(theme = theme.id), tab, {}, GhostActions(), reducedMotion = true, initialSheet = sheet) }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(family.ghost.vpn.ui.LocalGlobePhase provides 0.55f) {
+                GhostScaffold(state.copy(theme = theme.id), tab, {}, GhostActions(), reducedMotion = true, initialSheet = sheet)
+            }
+        }
         compose.waitForIdle()
+        if (scrollTo != null) {
+            compose.onAllNodes(androidx.compose.ui.test.hasScrollAction())[0]
+                .performScrollToNode(androidx.compose.ui.test.hasText(scrollTo, substring = true).or(androidx.compose.ui.test.hasContentDescription(scrollTo, substring = true)))
+            compose.waitForIdle()
+            if (extraPx > 0f) {
+                // Lift the target clear of the floating glass nav.
+                compose.onAllNodes(androidx.compose.ui.test.hasScrollAction())[0]
+                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, extraPx) }
+                compose.waitForIdle()
+            }
+        }
         compose.onRoot().captureRoboImage(File(out, "$width-$name.png").path)
         Ghost.theme = GhostTheme.Violet
+    }
+
+    @Test fun homeMap() = shot("android-home-map", connected, Tab.Home, scrollTo = "Open GhostGames", extraPx = 20_000f)
+
+    @Test fun dns() = shot("android-dns-filters", connected, Tab.Settings, Sheet.Dns)
+
+    @Test fun schedule() = shot("android-schedule", connected, Tab.Settings, Sheet.Schedule)
+
+    @Test fun backup() = shot("android-backup", connected, Tab.Settings, Sheet.Backup)
+
+    @Test fun achievements() = shot("android-achievements", connected, Tab.Settings, Sheet.Achievements)
+
+    @Test fun statsApps() = shot("android-stats-apps", connected, Tab.Stats, scrollTo = "By app", extraPx = 900f)
+
+    @Test fun settingsMore() = shot("android-settings-more", connected, Tab.Settings, scrollTo = "Backup & restore", extraPx = 20_000f)
+
+    @Test fun adminDevices() = shot("android-admin-devices", connected, Tab.Admin, scrollTo = "Tap a device", extraPx = 20_000f)
+
+    @Test fun peerControls() = shot("android-peer-controls", connected, Tab.Admin, Sheet.EditPeer("8"))
+
+    /** The live map: route arc and travelling packet, at 30 fps. */
+    @Test
+    fun globeFrames() {
+        assumeTrue(out.isNotBlank())
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(Modifier.background(Color(0xFF07080D)).padding(16.dp)) {
+                androidx.compose.runtime.CompositionLocalProvider(family.ghost.vpn.ui.LocalLayout provides family.ghost.vpn.ui.Layout(412.dp, 16.dp, false)) {
+                    family.ghost.vpn.ui.MapCard(connected, reducedMotion = false)
+                }
+            }
+        }
+        val dir = File(out, "$width-frames-globe").apply { mkdirs() }
+        repeat(66) { i ->
+            compose.mainClock.advanceTimeBy(33)
+            compose.onRoot().captureRoboImage(File(dir, String.format("%03d.png", i)).path)
+        }
     }
 
     @Test fun servers() = shot("android-servers", connected, Tab.Home, Sheet.Servers)

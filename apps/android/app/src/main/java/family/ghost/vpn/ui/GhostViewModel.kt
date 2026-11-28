@@ -13,7 +13,15 @@ import com.wireguard.android.backend.Tunnel
 import family.ghost.vpn.BuildConfig
 import family.ghost.vpn.MainActivity
 import family.ghost.vpn.R
+import family.ghost.vpn.data.Achievements
 import family.ghost.vpn.data.AppEntry
+import family.ghost.vpn.data.AppTraffic
+import family.ghost.vpn.data.Progress
+import family.ghost.vpn.data.Traffic
+import family.ghost.vpn.data.geoLookup
+import family.ghost.vpn.overlay.PingOverlayService
+import family.ghost.vpn.vpn.Schedule
+import family.ghost.vpn.vpn.VpnStatus
 import family.ghost.vpn.data.DeviceAuth
 import family.ghost.vpn.data.InviteException
 import family.ghost.vpn.data.ProductConfig
@@ -67,6 +75,9 @@ data class Peer(
     val monthBytes: Long = 0,
     val capped: Boolean = false,
     val you: Boolean = false,
+    val address: String = "",
+    val paused: Boolean = false,
+    val banned: Boolean = false,
 ) {
     val title get() = displayName.ifBlank { name }
 }
@@ -158,6 +169,34 @@ data class UiState(
     val update: UpdateState = UpdateState(),
     val installFile: String? = null,
     val version: String = BuildConfig.VERSION_NAME,
+    // 1.6: live map
+    val homeLat: Double? = null,
+    val homeLon: Double? = null,
+    val homeCity: String = "",
+    // DNS and family filters
+    val dnsMode: String = "ghost",
+    val customDns: String = "",
+    val familyFilter: Boolean = false,
+    val safeSearch: Boolean = false,
+    val malwareFilter: Boolean = true,
+    val filtersBusy: Boolean = false,
+    // Speed boost, schedule, overlay
+    val speedBoost: Boolean = false,
+    val mtu: Int = 1420,
+    val scheduleOn: Boolean = false,
+    val scheduleStart: Int = 22 * 60,
+    val scheduleEnd: Int = 7 * 60,
+    val overlay: Boolean = false,
+    // Achievements and per-app traffic
+    val achievements: Set<String> = emptySet(),
+    val trafficAccess: Boolean = false,
+    val trafficRange: Int = 0,
+    val appTraffic: List<AppTraffic> = emptyList(),
+    val trafficLoading: Boolean = false,
+    val toast: String? = null,
+    // Set by an admin on the server
+    val myPaused: Boolean = false,
+    val myBanned: Boolean = false,
 ) {
     val connected get() = phase == Phase.Connected
     val sessionBytes get() = rx + tx
@@ -223,6 +262,12 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             refreshHistory()
             refreshMe()
             pingServers()
+            refreshGeo()
+            checkAchievements()
+        }
+        try { Schedule.apply(app) } catch (_: Exception) {}
+        if (store.overlay && android.provider.Settings.canDrawOverlays(app)) {
+            try { PingOverlayService.start(app) } catch (_: Exception) {}
         }
     }
 
@@ -238,8 +283,10 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
                 controller.up(store.effectiveConfig() ?: throw InviteException("The tunnel isn't set up yet."))
                 notifyStatus(true)
                 markConnected()
-                _state.update { it.copy(hasProfile = true, message = null, name = store.name) }
+                store.connects = store.connects + 1
+                _state.update { it.copy(hasProfile = true, message = null, name = store.name, mtu = store.mtu()) }
                 refreshMe()
+                checkAchievements()
             } catch (error: Exception) {
                 _state.update {
                     it.copy(phase = Phase.Error, message = friendlyError(error, "The tunnel didn't come up."))
@@ -431,6 +478,10 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         lastRx = rx
         lastTx = tx
         lastSample = now
+        if (!store.nightOwl && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) in 0..3) {
+            store.nightOwl = true
+            checkAchievements()
+        }
         _state.update {
             it.copy(
                 rx = rx, tx = tx, downBps = down, upBps = up,
@@ -545,7 +596,9 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val result = speedTest(product.host, product.port, product.certPin)
+                store.speedTests = store.speedTests + 1
                 _state.update { it.copy(speedRunning = false, speedDown = result.downMbps, speedUp = result.upMbps, speedPing = result.pingMs) }
+                checkAchievements()
             } catch (error: Exception) {
                 _state.update { it.copy(speedRunning = false, message = friendlyError(error, "The speed test didn't finish.")) }
             }
@@ -566,12 +619,15 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         store.theme = id
         Ghost.theme = GhostTheme.of(id)
         _state.update { it.copy(theme = id) }
+        checkAchievements()
     }
 
     fun setAdBlock(enabled: Boolean) {
         store.adBlock = enabled
         _state.update { it.copy(adBlock = enabled) }
         reconnectIfUp()
+        // With per-device filters on the server, ad blocking is part of them too.
+        if (store.familyFilter || store.safeSearch) pushFilters()
     }
 
     fun setGamingMode(enabled: Boolean) {
@@ -648,6 +704,7 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         myName = me.optString("displayName"), myAvatar = me.optString("avatar", "ghost"),
                         deviceAdmin = admin, adminUnlocked = admin || store.adminToken.isNotBlank(),
+                        myPaused = me.optBoolean("paused"), myBanned = me.optBoolean("banned"),
                     )
                 }
                 if (admin) refreshPeers()
@@ -729,7 +786,7 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun peerFrom(row: JSONObject): Peer {
         val seen = row.optString("lastHandshake")
-        val online = try {
+        val online = if (row.has("online")) row.optBoolean("online") else try {
             System.currentTimeMillis() - java.time.Instant.parse(seen).toEpochMilli() < 180_000
         } catch (_: Exception) {
             false
@@ -747,7 +804,182 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             monthBytes = row.optLong("monthBytes"),
             capped = row.optBoolean("capped"),
             you = row.optBoolean("you"),
+            address = row.optString("address"),
+            paused = row.optBoolean("paused"),
+            banned = row.optBoolean("banned"),
         )
+    }
+
+    /** Admin: disconnect / resume / ban / unban. Reversible; the device and its config stay. */
+    fun peerAction(clientId: String, action: String) {
+        _state.update { it.copy(adminBusy = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                adminCall("POST", "/v1/admin/peers/$clientId/$action", JSONObject())
+                val title = _state.value.peers.firstOrNull { it.clientId == clientId }?.title ?: "Device"
+                val done = when (action) { "disconnect" -> "disconnected"; "resume" -> "can connect again"; "ban" -> "banned"; "unban" -> "unbanned"; else -> "updated" }
+                _state.update { it.copy(toast = "$title $done") }
+            } catch (error: Exception) {
+                _state.update { it.copy(adminError = friendlyError(error, "That didn't work.")) }
+            }
+            refreshPeers()
+        }
+    }
+
+    // ----- 1.6: DNS and family filters -----
+
+    fun setDns(mode: String, custom: String) {
+        store.dnsMode = mode
+        if (mode == "custom") store.customDns = custom.trim()
+        _state.update { it.copy(dnsMode = mode, customDns = store.customDns) }
+        reconnectIfUp()
+    }
+
+    fun setFilters(family: Boolean, safeSearch: Boolean, malware: Boolean) {
+        store.familyFilter = family
+        store.safeSearch = safeSearch
+        store.malwareFilter = malware
+        // Filters live on the GhostVPN resolver, so they need GhostDNS.
+        if ((family || safeSearch) && store.dnsMode != "ghost") store.dnsMode = "ghost"
+        _state.update { it.copy(familyFilter = family, safeSearch = safeSearch, malwareFilter = malware, dnsMode = store.dnsMode) }
+        reconnectIfUp()
+        pushFilters()
+        checkAchievements()
+    }
+
+    private fun pushFilters() {
+        if (!product.ready || store.readConfig() == null) return
+        _state.update { it.copy(filtersBusy = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val body = JSONObject().put("adblock", store.adBlock || store.ghostMode).put("family", store.familyFilter)
+                    .put("safeSearch", store.safeSearch).put("malware", store.malwareFilter)
+                requestPinned(product.host, product.port, product.certPin, "POST", "/v1/me/filters", body, null, signed("POST", "/v1/me/filters"))
+                _state.update { it.copy(filtersBusy = false) }
+            } catch (error: Exception) {
+                _state.update { it.copy(filtersBusy = false, toast = "Filters saved here; the server will pick them up when it's reachable.") }
+            }
+        }
+    }
+
+    // ----- Speed boost, schedule, overlay -----
+
+    fun setSpeedBoost(enabled: Boolean) {
+        store.speedBoost = enabled
+        _state.update { it.copy(speedBoost = enabled, mtu = store.mtu()) }
+        reconnectIfUp()
+        checkAchievements()
+    }
+
+    fun setSchedule(on: Boolean, start: Int, end: Int) {
+        store.scheduleOn = on
+        store.scheduleStart = start
+        store.scheduleEnd = end
+        _state.update { it.copy(scheduleOn = on, scheduleStart = start, scheduleEnd = end) }
+        try { Schedule.apply(getApplication()) } catch (_: Exception) {}
+        checkAchievements()
+    }
+
+    fun setOverlay(on: Boolean) {
+        store.overlay = on
+        _state.update { it.copy(overlay = on) }
+        try {
+            if (on) PingOverlayService.start(getApplication()) else PingOverlayService.stop(getApplication())
+        } catch (_: Exception) {
+            _state.update { it.copy(overlay = false, toast = "Couldn't open the overlay.") }
+            store.overlay = false
+        }
+        if (on) { store.overlayUsed = true; checkAchievements() }
+    }
+
+    // ----- Per-app traffic -----
+
+    fun loadTraffic(range: Int = _state.value.trafficRange) {
+        val app = getApplication<Application>()
+        val access = Traffic.hasAccess(app)
+        _state.update { it.copy(trafficAccess = access, trafficRange = range, trafficLoading = access) }
+        if (!access) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val (start, end) = when (range) { 1 -> Traffic.range(1, 1); 2 -> Traffic.range(6, 7); else -> Traffic.range(0, 1) }
+            val rows = try { Traffic.byApp(app, start, end, 8) } catch (_: Exception) { emptyList() }
+            _state.update { it.copy(appTraffic = rows, trafficLoading = false) }
+        }
+    }
+
+    // ----- Live map -----
+
+    /** Where "you" are on the map. Looked up only while the tunnel is off (otherwise it's London). */
+    fun refreshGeo() {
+        if (_state.value.connected || controller.state() == Tunnel.State.UP) return
+        val spot = try { geoLookup() } catch (_: Exception) { null } ?: return
+        store.homeLat = spot.lat.toFloat()
+        store.homeLon = spot.lon.toFloat()
+        store.homeCity = spot.city
+        _state.update { it.copy(homeLat = spot.lat, homeLon = spot.lon, homeCity = spot.city) }
+    }
+
+    // ----- Achievements -----
+
+    fun noteInvite() {
+        store.invitesShared = store.invitesShared + 1
+        checkAchievements()
+    }
+
+    fun checkAchievements() {
+        val daily = store.daily("usageDaily", 60)
+        val progress = Progress(
+            connects = store.connects,
+            totalBytes = daily.sumOf { it.second },
+            adsBlocked = _state.value.blocked ?: 0,
+            streakDays = Achievements.streak(daily),
+            speedTests = store.speedTests,
+            invites = store.invitesShared,
+            nightOwl = store.nightOwl,
+            overlay = store.overlayUsed,
+            scheduled = store.scheduleOn,
+            family = store.familyFilter,
+            themed = store.theme != "violet",
+            boosted = store.speedBoost,
+        )
+        val have = store.achievements
+        val fresh = Achievements.unlocked(progress) - have
+        if (fresh.isEmpty()) {
+            if (_state.value.achievements != have) _state.update { it.copy(achievements = have) }
+            return
+        }
+        val all = have + fresh
+        store.achievements = all
+        val first = Achievements.all.firstOrNull { it.id in fresh }
+        _state.update { it.copy(achievements = all, toast = first?.let { a -> "${a.emoji} Achievement unlocked: ${a.title}" } ?: it.toast) }
+    }
+
+    fun toastShown() = _state.update { it.copy(toast = null) }
+
+    // ----- Backup and restore -----
+
+    fun exportBackup(includeKey: Boolean): String = store.exportJson(includeKey)
+
+    fun importBackup(text: String) {
+        try {
+            val withKey = store.importJson(text)
+            Ghost.theme = GhostTheme.of(store.theme)
+            val fresh = readInitial()
+            _state.update { s ->
+                fresh.copy(
+                    phase = s.phase, connectedAt = s.connectedAt, rx = s.rx, tx = s.tx, pingMs = s.pingMs, history = s.history,
+                    peers = s.peers, deviceAdmin = s.deviceAdmin, myName = s.myName, myAvatar = s.myAvatar,
+                    online = s.online, blocked = s.blocked, queries = s.queries, blockedSeries = s.blockedSeries,
+                    usageDaily = s.usageDaily, usageMonthly = s.usageMonthly, adsDaily = s.adsDaily, servers = s.servers,
+                    adminUnlocked = s.deviceAdmin || store.adminToken.isNotBlank(),
+                    toast = if (withKey) "Restored, including this device's key" else "Settings restored",
+                )
+            }
+            try { Schedule.apply(getApplication()) } catch (_: Exception) {}
+            reconnectIfUp()
+            if (withKey) refreshMe()
+        } catch (error: Exception) {
+            _state.update { it.copy(toast = error.message ?: "That backup couldn't be read.") }
+        }
     }
 
     // ----- Updates -----
@@ -817,21 +1049,8 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun notifyStatus(up: Boolean) {
-        val manager = channel("ghostvpn", "GhostVPN", NotificationManager.IMPORTANCE_LOW)
-        if (!up) {
-            manager.cancel(7)
-            return
-        }
-        val notification = NotificationCompat.Builder(getApplication(), "ghostvpn")
-            .setSmallIcon(R.drawable.ic_stat_ghost)
-            .setContentTitle("GhostVPN")
-            .setContentText("Connected · ${store.name}")
-            .setContentIntent(openApp())
-            .setOngoing(true)
-            .build()
-        try { manager.notify(7, notification) } catch (_: SecurityException) {}
-    }
+    /** The ongoing "Connected" notification, with its Disconnect button (see VpnStatus). */
+    private fun notifyStatus(up: Boolean) = VpnStatus.show(getApplication(), up)
 
     private fun notifyDrop(back: Boolean, reason: String = "") {
         if (!store.dropAlerts) return
@@ -891,6 +1110,21 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             servers = product.servers.map { ServerView(it) },
             monthBytes = store.monthBytes,
             adminUnlocked = store.adminToken.isNotBlank(),
+            homeLat = store.homeLat.takeIf { !it.isNaN() }?.toDouble(),
+            homeLon = store.homeLon.takeIf { !it.isNaN() }?.toDouble(),
+            homeCity = store.homeCity,
+            dnsMode = store.dnsMode,
+            customDns = store.customDns,
+            familyFilter = store.familyFilter,
+            safeSearch = store.safeSearch,
+            malwareFilter = store.malwareFilter,
+            speedBoost = store.speedBoost,
+            mtu = store.mtu(),
+            scheduleOn = store.scheduleOn,
+            scheduleStart = store.scheduleStart,
+            scheduleEnd = store.scheduleEnd,
+            overlay = store.overlay,
+            achievements = store.achievements,
         )
     }
 

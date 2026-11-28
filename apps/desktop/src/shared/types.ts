@@ -57,7 +57,24 @@ export type AppState = {
   me: MeInfo | null;
   deviceAdmin: boolean;
   update: UpdateInfo;
+  // v1.6
+  home: GeoSpot | null;
+  dnsMode: DnsMode;
+  customDns: string;
+  filters: Filters;
+  speedBoost: boolean;
+  mtu: number;
+  schedule: ScheduleInfo;
+  overlay: boolean;
+  achievements: string[];
+  paused: boolean;
+  banned: boolean;
 };
+
+export type DnsMode = "ghost" | "cloudflare" | "quad9" | "google" | "custom";
+export type Filters = { family: boolean; safeSearch: boolean; malware: boolean };
+export type GeoSpot = { lat: number; lon: number; city: string };
+export type ScheduleInfo = { on: boolean; start: number; end: number };
 
 export type ThemeId = "violet" | "ember" | "ice";
 
@@ -65,7 +82,7 @@ export type LeakState = { checking: boolean; ipHidden: boolean | null; dnsHidden
 
 export type ServerView = { id: string; name: string; location: string; host: string; countryCode: string; pingMs: number | null; checking: boolean };
 
-export type MeInfo = { clientId: string; name: string; displayName: string; avatar: string; admin: boolean; capGb: number; monthBytes: number; capped: boolean };
+export type MeInfo = { clientId: string; name: string; displayName: string; avatar: string; admin: boolean; capGb: number; monthBytes: number; capped: boolean; paused?: boolean; banned?: boolean };
 
 export type UpdateInfo = {
   checking: boolean;
@@ -103,6 +120,10 @@ export type PeerRow = {
   capped?: boolean;
   monthBytes?: number;
   you?: boolean;
+  online?: boolean;
+  address?: string;
+  paused?: boolean;
+  banned?: boolean;
 };
 
 export type ImportResult = {

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -116,13 +117,35 @@ class GhostActions(
     val checkUpdate: () -> Unit = {},
     val downloadUpdate: () -> Unit = {},
     val finishTour: () -> Unit = {},
+    // 1.6
+    val peerAction: (String, String) -> Unit = { _, _ -> },
+    val setDns: (String, String) -> Unit = { _, _ -> },
+    val setFilters: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    val setSpeedBoost: (Boolean) -> Unit = {},
+    val setSchedule: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
+    val setOverlay: (Boolean) -> Unit = {},
+    val loadTraffic: (Int) -> Unit = {},
+    val openUsageAccess: () -> Unit = {},
+    val openUrl: (String) -> Unit = {},
+    val exportBackup: (Boolean) -> Unit = {},
+    val importBackup: () -> Unit = {},
 )
+
+/** Freezes the live map at one frame (screenshots); null = animate. */
+val LocalGlobePhase = compositionLocalOf<Float?> { null }
+
+const val GHOSTFLIX_URL = "https://ghostflix.uk"
+const val GHOSTGAMES_URL = "https://ghostgames.app/ghostgames/"
 
 sealed class Sheet {
     data object Servers : Sheet()
     data object Apps : Sheet()
     data object Profile : Sheet()
     data class EditPeer(val id: String) : Sheet()
+    data object Dns : Sheet()
+    data object Schedule : Sheet()
+    data object Backup : Sheet()
+    data object Achievements : Sheet()
 }
 
 /** Width class for the current window, so screens can lay out for phones, unfolded foldables and tablets. */
@@ -252,12 +275,12 @@ fun HomeScreen(state: UiState, actions: GhostActions, reducedMotion: Boolean, op
         // Unfolded foldables and tablets: reaper on the left, live cards on the right.
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(layout.pad), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) { HomeHero(state, actions, reducedMotion) }
-            Column(Modifier.weight(1.15f).padding(top = 8.dp)) { HomeCards(state, actions, openServers) }
+            Column(Modifier.weight(1.15f).padding(top = 8.dp)) { HomeCards(state, actions, openServers, reducedMotion) }
         }
     } else {
         HomeHero(state, actions, reducedMotion)
         Spacer(Modifier.height(14.dp))
-        HomeCards(state, actions, openServers)
+        HomeCards(state, actions, openServers, reducedMotion)
     }
 }
 
@@ -310,9 +333,19 @@ private fun HomeHero(state: UiState, actions: GhostActions, reducedMotion: Boole
 }
 
 @Composable
-private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> Unit) {
+private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> Unit, reducedMotion: Boolean = true) {
     val layout = LocalLayout.current
     val connected = state.connected
+    if (state.myPaused || state.myBanned) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(18.dp, strong = true).padding(16.dp)) {
+            T(if (state.myBanned) "This device is banned" else "Paused by your admin", 17.sp, Ghost.Warn, FontWeight.SemiBold)
+            T(
+                if (state.myBanned) "The network owner has blocked this device. Ask them to unban it."
+                else "Your admin disconnected this device for now. It reconnects when they resume it.",
+                14.sp, Ghost.Mute,
+            )
+        }
+    }
     if (connected && !state.tourDone) {
         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(18.dp, strong = true).padding(16.dp)) {
             T("Welcome to GhostVPN", 17.sp, Ghost.Cream, FontWeight.SemiBold)
@@ -373,12 +406,41 @@ private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> 
             MiniStat("PING", if (connected) state.pingMs?.toString() ?: "—" else "—", if (connected && state.pingMs != null) "ms" else "", Modifier.weight(0.8f))
         }
     }
+    Spacer(Modifier.height(10.dp))
+    MapCard(state, reducedMotion, phase = LocalGlobePhase.current)
     Spacer(Modifier.height(12.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         T(count(state.blocked), 14.sp, Ghost.Cream, FontWeight.SemiBold)
         T(" ads & trackers blocked   ", 14.sp, Ghost.Mute)
         T(count(state.queries), 14.sp, Ghost.Cream, FontWeight.SemiBold)
         T(" lookups", 14.sp, Ghost.Mute)
+    }
+    Spacer(Modifier.height(4.dp))
+    GhostApps(actions)
+}
+
+/** Shortcuts to the other Ghost apps. They open in the browser, through the tunnel. */
+@Composable
+fun GhostApps(actions: GhostActions) {
+    SectionLabel("More from Ghost")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        GhostAppCard("GhostFlix", "Films and series", "🎬", listOf(Color(0xFFE50914), Color(0xFF7A0BC0)), Modifier.weight(1f)) { actions.openUrl(GHOSTFLIX_URL) }
+        GhostAppCard("GhostGames", "Play in your browser", "🎮", listOf(Ghost.Mint, Ghost.Violet), Modifier.weight(1f)) { actions.openUrl(GHOSTGAMES_URL) }
+    }
+}
+
+@Composable
+private fun GhostAppCard(title: String, body: String, emoji: String, colors: List<Color>, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.glass(16.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Open $title" }.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) { T(emoji, 19.sp, Color.White) }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            T(title, 15.sp, Ghost.Cream, FontWeight.SemiBold, maxLines = 1)
+            T(body, 12.sp, Ghost.Mute, maxLines = 1)
+        }
     }
 }
 
@@ -456,6 +518,8 @@ fun StatsScreen(state: UiState, actions: GhostActions) {
         },
     )
     Spacer(Modifier.height(10.dp))
+    AppTrafficCard(state, actions)
+    Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth().glass(16.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         T(count(state.queries), 20.sp, Ghost.Cream, FontWeight.SemiBold)
         T("  DNS lookups checked", 14.sp, Ghost.Mute, modifier = Modifier.weight(1f))
@@ -476,6 +540,52 @@ fun StatsScreen(state: UiState, actions: GhostActions) {
             T(" ms", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 4.dp))
         }
     }
+}
+
+/** Data per app, from Android's own data-usage numbers (needs Usage access). */
+@Composable
+private fun AppTrafficCard(state: UiState, actions: GhostActions) {
+    Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("By app", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+            Segmented(listOf("Today", "Yesterday", "7 days"), state.trafficRange) { actions.loadTraffic(it) }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (!state.trafficAccess) {
+            T("Android keeps per-app data numbers. Allow Usage access once and they show here. Nothing leaves this phone.", 13.sp, Ghost.Mute)
+            Spacer(Modifier.height(8.dp))
+            SmallButton("Allow usage access", primary = true) { actions.openUsageAccess() }
+            return
+        }
+        if (state.appTraffic.isEmpty()) {
+            T(if (state.trafficLoading) "Counting…" else "No data yet for this period.", 13.sp, Ghost.Mute)
+            return
+        }
+        val top = state.appTraffic.maxOf { it.bytes }.coerceAtLeast(1)
+        T("${formatBytes(state.appTraffic.sumOf { it.bytes })} across ${state.appTraffic.size} apps (Wi-Fi + mobile)", 13.sp, Ghost.Mute)
+        state.appTraffic.forEach { row ->
+            Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T(row.label, 14.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f), maxLines = 1)
+                    T(formatBytes(row.bytes), 13.sp, Ghost.Mute)
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(5.dp)).background(Color(0x1FFFFFFF))) {
+                    Box(Modifier.fillMaxWidth((row.bytes.toFloat() / top).coerceIn(0.02f, 1f)).height(5.dp).background(Ghost.mintViolet))
+                }
+            }
+        }
+    }
+}
+
+fun hhmm(minutes: Int): String = String.format(Locale.UK, "%02d:%02d", (minutes / 60) % 24, minutes % 60)
+
+fun dnsLabel(state: UiState): String = when (state.dnsMode) {
+    "cloudflare" -> "Cloudflare"
+    "quad9" -> "Quad9"
+    "google" -> "Google"
+    "custom" -> state.customDns.ifBlank { "Custom" }
+    else -> if (state.familyFilter) "GhostDNS · Family" else "GhostDNS"
 }
 
 private fun monthName(key: String): String {
@@ -549,6 +659,9 @@ fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit, o
             Toggle("Public Wi-Fi", "Auto-connect when you join a Wi-Fi network.", state.publicWifi, actions.setPublicWifi)
             Toggle("Reconnect alerts", "Tell me when the tunnel drops and when it's back.", state.dropAlerts, actions.setDropAlerts)
             Toggle("Gaming mode", "Smaller packets for steadier game ping.", state.gamingMode, actions.setGamingMode)
+            Toggle("Speed boost", "Tunes packet size for your network (now ${state.mtu}). Endpoint is a direct IP.", state.speedBoost, actions.setSpeedBoost)
+            Toggle("Gaming ping overlay", "A small floating ping meter over your games. Long-press it to close.", state.overlay, actions.setOverlay)
+            NavRow("Schedule", if (state.scheduleOn) "On ${hhmm(state.scheduleStart)} – off ${hhmm(state.scheduleEnd)}" else "Off") { open(Sheet.Schedule) }
             NavRow("Split tunnelling", if (state.excludedApps.isEmpty()) "All apps protected" else "${state.excludedApps.size} skip the VPN") { open(Sheet.Apps) }
         },
         {
@@ -556,6 +669,7 @@ fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit, o
             Toggle("Kill switch", "Block all traffic if the connection drops.", state.killSwitch, actions.setKillSwitch)
             Toggle("Ghost Mode", "Ad blocking, leak check and kill switch together.", state.ghostMode, actions.setGhostMode)
             Toggle("Block ads and trackers", "Keep ads and trackers on the doorstep.", state.adBlock, actions.setAdBlock)
+            NavRow("DNS & family filters", dnsLabel(state)) { open(Sheet.Dns) }
             Toggle("Start on boot", "Open GhostVPN when this device starts.", state.startOnBoot, actions.setStartOnBoot)
             Toggle("App lock", "Fingerprint, face or PIN before Settings and Admin.", state.appLock, actions.setAppLock)
             SectionLabel("Data")
@@ -568,6 +682,8 @@ fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit, o
                 }
             }
             SectionLabel("App")
+            NavRow("Achievements", "${state.achievements.size} of ${family.ghost.vpn.data.Achievements.all.size}") { open(Sheet.Achievements) }
+            NavRow("Backup & restore", "Save or load settings") { open(Sheet.Backup) }
             UpdateCard(state, actions)
             NavRow("Admin", if (state.deviceAdmin) "This device is an admin" else if (state.adminUnlocked) "Unlocked" else "Locked", leading = { Crown(Ghost.Mint, state.adminUnlocked) }, onClick = onAdmin)
         },
@@ -655,6 +771,32 @@ fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
             T("Unlocked by this device's key. No token needed.", 13.sp, Ghost.Mute)
         }
     }
+    val live = state.peers.filter { it.online }
+    if (live.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(18.dp).padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Ghost.Mint))
+                Spacer(Modifier.width(8.dp))
+                T("Online now", 15.sp, Ghost.Cream, FontWeight.Medium)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                live.forEach { peer ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(Ghost.Mint.copy(alpha = 0.1f)).border(1.dp, Ghost.Mint.copy(alpha = 0.3f), RoundedCornerShape(50))
+                            .clickable { open(Sheet.EditPeer(peer.clientId)) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(peer.avatar, 28.dp)
+                        Spacer(Modifier.width(6.dp))
+                        T(peer.title, 13.sp, Ghost.Cream, FontWeight.Medium, maxLines = 1)
+                        if (peer.address.isNotBlank()) T("  ${peer.address}", 11.sp, Ghost.Faint, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+    SectionLabel("All devices")
     Column(Modifier.fillMaxWidth().glass(18.dp).padding(vertical = 4.dp)) {
         if (state.peers.isEmpty()) T(state.adminError ?: if (state.adminBusy) "Loading…" else "No devices yet.", 14.sp, Ghost.Mute, modifier = Modifier.padding(16.dp))
         state.peers.forEachIndexed { index, peer ->
@@ -669,13 +811,14 @@ fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
                             if (peer.admin) { Spacer(Modifier.width(6.dp)); Crown(Ghost.Mint, true) }
                         }
                         val role = when { peer.you -> "You"; peer.admin -> "Admin"; else -> "Friend" }
-                        val status = when { peer.capped -> "Capped"; peer.blocked -> "Blocked"; peer.online -> "Connected"; else -> "Offline" }
-                        T("$role · ${formatBytes(peer.monthBytes)} this month · $status", 13.sp, if (peer.online) Ghost.Mint else Ghost.Mute, maxLines = 1)
+                        val status = when { peer.banned -> "Banned"; peer.paused -> "Paused"; peer.capped -> "Capped"; peer.blocked -> "Blocked"; peer.online -> "Connected"; else -> "Offline" }
+                        val tint = when { peer.banned || peer.paused || peer.capped -> Ghost.Warn; peer.online -> Ghost.Mint; else -> Ghost.Mute }
+                        T("$role · ${formatBytes(peer.monthBytes)} this month · $status", 13.sp, tint, maxLines = 1)
                     }
                     if (!peer.you && layout.wide) {
-                        SmallButton("Kick") { actions.kick(peer.clientId, false) }
+                        SmallButton(if (peer.paused) "Resume" else "Disconnect") { actions.peerAction(peer.clientId, if (peer.paused) "resume" else "disconnect") }
                         Spacer(Modifier.width(6.dp))
-                        SmallButton("Block") { actions.kick(peer.clientId, true) }
+                        SmallButton(if (peer.banned) "Unban" else "Ban") { actions.peerAction(peer.clientId, if (peer.banned) "unban" else "ban") }
                     }
                 }
                 if (peer.capGb > 0) {
@@ -695,7 +838,7 @@ fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
         SmallButton("Refresh", Modifier.weight(1f)) { actions.refreshPeers() }
     }
     Spacer(Modifier.height(10.dp))
-    T("Tap a device to rename it, give it an avatar, set a monthly data cap or make it an admin.", 13.sp, Ghost.Faint)
+    T("Tap a device to rename it, set a monthly data cap, disconnect or ban it, or make it an admin. Disconnect and ban are reversible.", 13.sp, Ghost.Faint)
     if (!state.deviceAdmin) {
         Spacer(Modifier.height(12.dp))
         T("Lock admin", 14.sp, Ghost.Mute, modifier = Modifier.clickable { actions.lockAdmin() }.padding(4.dp))
