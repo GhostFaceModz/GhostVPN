@@ -3,7 +3,7 @@
 # the tunnel adapter, DHCP, and loopback. -Disable puts the old policy back.
 #
 # If the PC is stuck offline, open PowerShell as Administrator and run:
-#   & "$env:LocalAppData\Programs\GhostVPN\resources\firewall.ps1" -Disable
+#   & "$env:ProgramFiles\GhostVPN\resources\firewall.ps1" -Disable
 
 param(
   [switch]$Enable,
@@ -11,7 +11,7 @@ param(
   [string]$EndpointHost = "",
   [int]$EndpointPort = 51820,
   [string]$TunnelAlias = "ghostvpn",
-  [string]$WireGuardExe = "C:\Program Files\WireGuard\wireguard.exe"
+  [string]$WireGuardExe = "$env:ProgramFiles\GhostVPN\resources\wireguard\wireguard.exe"
 )
 
 $ErrorActionPreference = "Stop"

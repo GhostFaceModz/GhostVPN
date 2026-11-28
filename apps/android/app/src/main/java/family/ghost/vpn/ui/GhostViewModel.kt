@@ -45,6 +45,9 @@ data class UiState(
     val startOnBoot: Boolean = false,
     val message: String? = null,
     val hasProfile: Boolean = false,
+    val enrolling: Boolean = false,
+    val setupError: String? = null,
+    val serverReady: Boolean = false,
     val askKillSwitch: Boolean = false,
     val askBoot: Boolean = false,
 )
@@ -52,7 +55,8 @@ data class UiState(
 class GhostViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ProfileStore(app)
     private val controller = TunnelController.get(app)
-    private val _state = MutableStateFlow(readInitial())
+    private val _state = MutableStateFlow(readInitial().copy(serverReady = ProductConfig.load(app).ready))
+    private var autoStarted = false
     val state: StateFlow<UiState> = _state
 
     init {
@@ -87,15 +91,68 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(phase = Phase.Connected, hasProfile = true, message = null, name = store.name) }
             } catch (error: Exception) {
                 _state.update {
-                    it.copy(phase = Phase.Error, message = error.message ?: "The tunnel didn't come up.")
+                    it.copy(phase = Phase.Error, message = friendlyError(error, "The tunnel didn't come up."))
                 }
             }
         }
     }
 
+    /**
+     * Runs on every launch. If this phone has no tunnel yet and the build knows the
+     * server, enrol now (no VPN permission needed for that), then hand back to the UI
+     * so it can ask for VPN permission once and connect.
+     */
+    fun autoSetup(connectNow: () -> Unit) {
+        if (autoStarted) return
+        autoStarted = true
+        viewModelScope.launch {
+            if (store.readConfig() == null && _state.value.serverReady) {
+                if (!enrol()) return@launch
+            }
+            if (store.readConfig() != null && store.autoConnect && _state.value.phase != Phase.Connected) connectNow()
+        }
+    }
+
+    /** Tapped "Add a tunnel" / "Try again": enrol, then connect. */
+    fun retrySetup(connectNow: () -> Unit) {
+        viewModelScope.launch {
+            if (store.readConfig() == null && !enrol()) return@launch
+            connectNow()
+        }
+    }
+
+    private suspend fun enrol(): Boolean {
+        _state.update { it.copy(enrolling = true, setupError = null, message = null) }
+        return try {
+            withContext(Dispatchers.IO) { enrollFresh() }
+            val summary = store.readConfig()?.let { parseWgConfig(it) }
+            _state.update {
+                it.copy(
+                    enrolling = false, setupError = null, hasProfile = true, name = store.name,
+                    endpoint = summary?.endpoint.orEmpty(), gateway = summary?.gateway.orEmpty(),
+                    fullTunnel = summary?.fullTunnel == true,
+                )
+            }
+            true
+        } catch (error: Exception) {
+            _state.update { it.copy(enrolling = false, setupError = friendlyError(error, "Couldn't set up your tunnel.")) }
+            false
+        }
+    }
+
+    private fun friendlyError(error: Throwable, fallback: String): String = when (error) {
+        is InviteException -> error.message ?: fallback
+        is javax.net.ssl.SSLException, is java.security.cert.CertificateException ->
+            "GhostVPN couldn't verify the server's identity, so it stopped. Don't continue; update the app."
+        is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException ->
+            "Couldn't reach the GhostVPN London server. Check your connection and try again."
+        is java.io.IOException -> "Couldn't reach the GhostVPN London server. Check your connection and try again."
+        else -> error.message ?: fallback
+    }
+
     private fun enrollFresh(): String {
         val config = ProductConfig.load(getApplication())
-        if (!config.ready) throw InviteException("This build is waiting for the London server.")
+        if (!config.ready) throw InviteException("This build isn't linked to the London server yet. Update GhostVPN.")
         val keys = com.wireguard.crypto.KeyPair()
         val session = enrollDevice(config.host, config.port, config.certPin, config.groupCode, keys.publicKey.toBase64(), android.os.Build.MODEL ?: "phone")
         val dns = if (store.adBlock) session.optString("dns", "10.8.0.1") else "1.1.1.1"

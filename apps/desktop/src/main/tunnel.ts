@@ -33,14 +33,22 @@ const TUNNEL = "ghostvpn";
 const SERVICE = `WireGuardTunnel$${TUNNEL}`;
 
 export function findWireGuard(): { exe: string; wg: string } | null {
+  // The installer ships WireGuard's own signed wireguard.exe and wg.exe next to the
+  // app, so nothing else needs installing. A system-wide install is only a fallback.
+  const bundled = [
+    process.resourcesPath ? path.join(process.resourcesPath, "wireguard", "wireguard.exe") : "",
+    path.resolve(__dirname, "../../resources/wireguard/wireguard.exe"),
+  ];
   const candidates = [
     process.env.GHOSTVPN_WIREGUARD,
+    ...bundled,
     "C:\\Program Files\\WireGuard\\wireguard.exe",
     "C:\\Program Files (x86)\\WireGuard\\wireguard.exe",
   ].filter((value): value is string => Boolean(value));
   for (const exe of candidates) {
     if (fs.existsSync(exe)) {
-      return { exe, wg: exe.replace(/wireguard\.exe$/i, "wg.exe") };
+      const wg = path.join(path.dirname(exe), "wg.exe");
+      return { exe, wg };
     }
   }
   return null;
@@ -83,7 +91,7 @@ export class WindowsTunnel implements TunnelDriver {
   async connect(confPath: string): Promise<void> {
     if (!this.tools) {
       throw new TunnelError(
-        "WireGuard isn't installed yet. GhostVPN needs the official Windows app to open the tunnel.",
+        "GhostVPN's tunnel files are missing from this install. Reinstall GhostVPN.",
         "WIREGUARD_MISSING",
       );
     }

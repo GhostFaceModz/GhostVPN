@@ -183,6 +183,7 @@ async function ensureEnrolled(): Promise<void> {
 }
 
 async function connect(): Promise<AppState> {
+  if (phase === "connecting") return snapshot();
   phase = "connecting";
   message = null;
   broadcast();

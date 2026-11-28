@@ -113,6 +113,18 @@ fun GhostVpnApp(viewModel: GhostViewModel) {
         if (prepare != null) vpnLauncher.launch(prepare) else viewModel.connect()
     }
 
+    androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.autoSetup { connect() } }
+
+    fun toggle() {
+        when {
+            state.enrolling -> Unit
+            !state.hasProfile && state.serverReady -> viewModel.retrySetup { connect() }
+            !state.hasProfile -> screen = Screen.Add
+            state.phase == Phase.Connected -> viewModel.disconnect()
+            else -> connect()
+        }
+    }
+
     Surface(color = Ink, modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -132,11 +144,7 @@ fun GhostVpnApp(viewModel: GhostViewModel) {
                     HomePane(
                         state = state,
                         outfit = outfit,
-                        onToggle = {
-                            if (!state.hasProfile) screen = Screen.Add
-                            else if (state.phase == Phase.Connected) viewModel.disconnect()
-                            else connect()
-                        },
+                        onToggle = ::toggle,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     SidePane(
@@ -167,11 +175,7 @@ fun GhostVpnApp(viewModel: GhostViewModel) {
                             Screen.Home -> HomePane(
                                 state = state,
                                 outfit = outfit,
-                                onToggle = {
-                                    if (!state.hasProfile) screen = Screen.Add
-                                    else if (state.phase == Phase.Connected) viewModel.disconnect()
-                                    else connect()
-                                },
+                                onToggle = ::toggle,
                                 showChips = true,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -255,7 +259,10 @@ private fun HomePane(
         Text(
             when {
                 connected -> "You're in"
+                state.enrolling -> "Setting up your tunnel"
+                state.setupError != null -> "Couldn't set up your tunnel"
                 state.hasProfile -> "Ready when you are"
+                state.serverReady -> "Almost there"
                 else -> "No tunnel yet"
             },
             color = Cream,
@@ -268,7 +275,10 @@ private fun HomePane(
         Text(
             when {
                 connected -> "Ads and trackers stay on the doorstep."
+                state.enrolling -> "Linking this phone to GhostVPN London. One moment."
+                state.setupError != null -> state.setupError.orEmpty()
                 state.hasProfile -> "A quiet tunnel for you and a few friends."
+                state.serverReady -> "Tap below to link this phone to GhostVPN London."
                 else -> "Add one with the invite you were sent."
             },
             color = Mute,
@@ -277,11 +287,13 @@ private fun HomePane(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(28.dp))
-        ConnectOrb(connected = connected, connecting = connecting, onClick = onToggle)
+        ConnectOrb(connected = connected, connecting = connecting || state.enrolling, onClick = onToggle)
         Text(
             when {
+                state.enrolling -> "Setting up"
                 connecting -> "Connecting"
                 connected -> "Disconnect"
+                state.setupError != null -> "Try again"
                 state.hasProfile -> "Connect"
                 else -> "Add a tunnel"
             },

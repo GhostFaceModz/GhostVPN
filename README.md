@@ -12,11 +12,11 @@ The app connects automatically when you open it. Version 1.3 uses a new obsidian
 
 ## Downloads
 
-Get **v1.3.1** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.3.1 links.
+Get **v1.3.2** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.3.2 links.
 
-- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.3.1.exe) · [v1.3.1](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.1/GhostVPN-Setup-1.3.1.exe)
-- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.3.1.apk) · [v1.3.1](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.1/GhostVPN-1.3.1.apk)
-- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.3.1](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.1/ghostvpn-server.tar.gz)
+- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.3.2.exe) · [v1.3.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.2/GhostVPN-Setup-1.3.2.exe)
+- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.3.2.apk) · [v1.3.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.2/GhostVPN-1.3.2.apk)
+- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.3.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.2/ghostvpn-server.tar.gz)
 
 ## Screenshots
 
@@ -55,17 +55,17 @@ Also in this release: usage, settings, about, and the splash with the obsidian r
 
 ### Windows
 
-1. Install [WireGuard for Windows](https://www.wireguard.com/install/) first. GhostVPN starts that tunnel. It does not replace it.
-2. Download `GhostVPN-Setup-1.3.1.exe` and open it.
+1. Nothing else to install. The installer includes WireGuard's own signed tunnel files, so you do not need the WireGuard app.
+2. Download `GhostVPN-Setup-1.3.2.exe` and open it.
 3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
-4. The first time, add a tunnel with the invite you were sent if the app has not already enrolled. After that, the app connects automatically when you open it.
+4. Windows asks for administrator permission once, at install, and each time GhostVPN opens (it needs it to start the tunnel). The app enrols itself and connects when it opens. No invite, no QR code.
 
 ### Android
 
-1. Download `GhostVPN-1.3.1.apk` in Chrome.
+1. Download `GhostVPN-1.3.2.apk` in Chrome.
 2. If Android asks, allow installs from the browser.
-3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: 1.3.1 is signed with GhostVPN's own release key instead of a debug key, and later updates install over it.
-4. The first time you connect, Android asks for VPN permission. Allow it, then paste your invite if the app has not already enrolled. After that, the app connects automatically when you open it.
+3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: 1.3.2 is signed with GhostVPN's own release key instead of a debug key, and later updates install over it.
+4. Open GhostVPN. It enrols itself and connects. Android asks for VPN permission once: tap OK. No invite, no QR code, no WireGuard app.
 
 ### Server
 
@@ -89,7 +89,7 @@ The rest of this README covers ordering the VPS, what the installer does, and ho
 
 - An OVHcloud account. The machine this is written for is a **VPS-2** in **London (Erith)**: 4 vCores, 8 GB RAM, **Ubuntu 26.04**, x86_64. The login user OVH creates is `ubuntu`. The public IPv4 is the one OVH assigns. There is no cloud security list.
 - Your SSH key, added when you order the VPS.
-- For the PC app: [WireGuard for Windows](https://www.wireguard.com/install/), installed first. GhostVPN starts and stops that tunnel. It does not replace it.
+- For the PC app: nothing. WireGuard's signed tunnel files (wireguard.exe, wg.exe, MIT licensed) are bundled in the installer.
 - For the phone: any phone running Android 8 or newer. On a Samsung Galaxy Z Fold, the layout changes when the Fold is opened.
 
 Ubuntu 24.04 and 22.04 still work, including arm64, if you ever move the server. The steps below are the OVH one.
@@ -184,7 +184,7 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Install [WireGuard for Windows](https://www.wireguard.com/install/) first, then download [GhostVPN-Setup-1.3.1.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.3.1.exe) from the release.
+Download [GhostVPN-Setup-1.3.2.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.3.2.exe) from the release. Nothing else needs installing.
 
 Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
@@ -213,7 +213,7 @@ npm run pack:win
 
 ## 6. Android app
 
-Download [GhostVPN-1.3.1.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.3.1.apk), copy it to the phone and open it. Allow install from this source if Android asks.
+Download [GhostVPN-1.3.2.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.3.2.apk), copy it to the phone and open it. Allow install from this source if Android asks.
 
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 
