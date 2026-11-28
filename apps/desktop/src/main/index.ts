@@ -1,14 +1,15 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { BAKED, serverReady } from "../shared/baked";
-import type { AppState, ImportResult, ProfileSummary, TunnelPhase } from "../shared/types";
-import { parseWgConfig } from "../shared/wg";
+import type { AppState, ImportResult, LeakState, MeInfo, ProfileSummary, ServerView, ThemeId, TunnelPhase, UpdateInfo } from "../shared/types";
+import { allowedIpsExcluding, parseWgConfig } from "../shared/wg";
+import { deviceHeaders } from "./deviceauth";
+import { checkPin, download, hashPin, helloAvailable, helloVerify, latestRelease, newer, publicIpAny, resolveAd, resolveExcludes, runInstaller, tcpPing } from "./extras";
 import { inviteFromText, InviteError, requestPinned } from "./invite";
-import dns from "node:dns";
-import { buildInterfaceConfig, enrollDevice, loadOrCreateKeys, publicIp, speedTest } from "./session";
+import { buildInterfaceConfig, enrollDevice, loadOrCreateKeys, speedTest } from "./session";
 import { createTunnel, TunnelError, type TunnelDriver } from "./tunnel";
 
 type Profile = ProfileSummary & { configText: string; connectedAt?: number };
@@ -28,6 +29,16 @@ type Persisted = {
   monthKey: string;
   monthBytes: number;
   alerted: boolean;
+  theme: ThemeId;
+  dropAlerts: boolean;
+  wantOn: boolean;
+  splitExcludes: string[];
+  resolvedExcludes: string[];
+  lockSalt: string;
+  lockHash: string;
+  tourDone: boolean;
+  serverId: string;
+  usageDaily: Record<string, number>;
 };
 
 const tunnel: TunnelDriver = createTunnel();
@@ -60,7 +71,29 @@ const defaults: Persisted = {
   monthKey: "",
   monthBytes: 0,
   alerted: false,
+  theme: "violet",
+  dropAlerts: true,
+  wantOn: false,
+  splitExcludes: [],
+  resolvedExcludes: [],
+  lockSalt: "",
+  lockHash: "",
+  tourDone: false,
+  serverId: "london",
+  usageDaily: {},
 };
+
+let reconnecting = false;
+let handshakeAgeSec: number | null = null;
+let failedPings = 0;
+let leak: LeakState = { checking: false, ipHidden: null, dnsHidden: null, ip: "" };
+let lastLeakAt = 0;
+let me: MeInfo | null = null;
+let unlockedSession = false;
+let hello = false;
+let update: UpdateInfo = { checking: false, latest: null, url: null, upToDate: false, progress: null, error: null };
+let serverPing: number | null = null;
+let serverPingChecking = false;
 
 function storePath(): string {
   return path.join(app.getPath("userData"), "ghostvpn-state.json");
@@ -73,7 +106,10 @@ function confPath(): string {
 function load(): Persisted {
   try {
     const parsed = JSON.parse(fs.readFileSync(storePath(), "utf8")) as Persisted;
-    return { ...defaults, ...parsed, profile: parsed.profile ?? null, trustedNetworks: parsed.trustedNetworks ?? [] };
+    const profile = parsed.profile ?? null;
+    // 1.4 saved the gateway from a /32 address (the PC itself), so ping showed nothing useful.
+    if (profile) profile.gateway = parseWgConfig(profile.configText).gateway || profile.gateway;
+    return { ...defaults, ...parsed, profile, trustedNetworks: parsed.trustedNetworks ?? [], usageDaily: parsed.usageDaily ?? {} };
   } catch {
     return { ...defaults };
   }
@@ -85,7 +121,49 @@ function save(): void {
   fs.mkdirSync(path.dirname(storePath()), { recursive: true });
   fs.writeFileSync(storePath(), JSON.stringify(persisted, null, 2), { mode: 0o600 });
   if (persisted.profile) {
-    fs.writeFileSync(confPath(), persisted.profile.configText.replace(/\r\n/g, "\n"), { mode: 0o600 });
+    fs.writeFileSync(confPath(), effectiveText(persisted.profile.configText).replace(/\r\n/g, "\n"), { mode: 0o600 });
+  }
+}
+
+/** The config WireGuard actually runs: split-tunnel excludes carved out of AllowedIPs. */
+function effectiveText(configText: string): string {
+  if (persisted.splitExcludes.length === 0 || persisted.resolvedExcludes.length === 0) return configText;
+  const allowed = [...allowedIpsExcluding(persisted.resolvedExcludes), "::/0"].join(", ");
+  return configText.replace(/^AllowedIPs\s*=.*$/m, `AllowedIPs = ${allowed}`);
+}
+
+function dayKey(offset = 0): string {
+  const date = new Date(Date.now() - offset * 86_400_000);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function usageDaily(days = 14): Array<[string, number]> {
+  return Array.from({ length: days }, (_, index) => {
+    const key = dayKey(days - 1 - index);
+    return [key, persisted.usageDaily[key] ?? 0] as [string, number];
+  });
+}
+
+function usageMonthly(months = 6): Array<[string, number]> {
+  const now = new Date();
+  return Array.from({ length: months }, (_, index) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - (months - 1 - index), 1);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const total = Object.entries(persisted.usageDaily).filter(([day]) => day.startsWith(key)).reduce((sum, [, value]) => sum + value, 0);
+    return [key, total] as [string, number];
+  });
+}
+
+function servers(): ServerView[] {
+  return [{ id: "london", name: BAKED.serverName, location: BAKED.location, host: BAKED.host, countryCode: BAKED.countryCode, pingMs: serverPing, checking: serverPingChecking }];
+}
+
+function notify(title: string, body: string): void {
+  if (!persisted.dropAlerts || !Notification.isSupported()) return;
+  try {
+    new Notification({ title, body, icon: brandFile("app-icon.png", "app-icon-1024.png"), silent: false }).show();
+  } catch {
+    // Notifications are best effort.
   }
 }
 
@@ -117,8 +195,9 @@ function snapshot(): AppState {
     ghostMode: persisted.ghostMode,
     gamingMode: persisted.gamingMode,
     accent: persisted.accent,
+    theme: persisted.theme,
     trustedNetworks: persisted.trustedNetworks,
-    adminUnlocked: Boolean(persisted.adminToken),
+    adminUnlocked: Boolean(persisted.adminToken) || Boolean(me?.admin),
     networkName,
     serverName: BAKED.serverName,
     location: BAKED.location,
@@ -131,6 +210,23 @@ function snapshot(): AppState {
     upBps,
     history,
     version: app.getVersion(),
+    reconnecting,
+    dropAlerts: persisted.dropAlerts,
+    wantOn: persisted.wantOn,
+    handshakeAgeSec,
+    leak,
+    splitExcludes: persisted.splitExcludes,
+    lockEnabled: Boolean(persisted.lockHash),
+    locked: Boolean(persisted.lockHash) && !unlockedSession,
+    helloAvailable: hello,
+    tourDone: persisted.tourDone,
+    serverId: persisted.serverId,
+    servers: servers(),
+    usageDaily: usageDaily(),
+    usageMonthly: usageMonthly(),
+    me,
+    deviceAdmin: Boolean(me?.admin),
+    update,
   };
 }
 
@@ -146,12 +242,26 @@ function friendly(error: unknown): string {
 
 async function refreshStatus(): Promise<void> {
   if (!persisted.profile || phase === "connecting" || phase === "disconnecting") return;
+  if (reconnecting) return;
   const status = await tunnel.status();
   if (status.running) {
     phase = "connected";
     rxBytes = status.rx;
     txBytes = status.tx;
-    if (tick++ % 3 === 0 || pingMs === null) pingMs = await tunnel.ping(persisted.profile.gateway);
+    handshakeAgeSec = status.handshake ? Math.max(0, Math.floor(Date.now() / 1000) - status.handshake) : null;
+    if (tick++ % 3 === 0 || pingMs === null) {
+      // ICMP to the server's tunnel address, then TCP to its DNS port if ICMP is filtered.
+      const gateway = persisted.profile.gateway;
+      const measured = (await tunnel.ping(gateway)) ?? (await tcpPing(gateway, 53, 2500));
+      pingMs = measured;
+      failedPings = measured === null ? failedPings + 1 : 0;
+      const stale = handshakeAgeSec !== null && handshakeAgeSec > 185;
+      if (persisted.wantOn && !tunnel.mock && (failedPings >= 4 || (stale && failedPings >= 2))) {
+        void handleDrop("The tunnel stopped answering.");
+        return;
+      }
+    }
+    if (Date.now() - lastLeakAt > (leak.ipHidden ? 300_000 : 20_000) && !leak.checking) void runLeak();
     const rx = status.rx ?? 0;
     const tx = status.tx ?? 0;
     const now = Date.now();
@@ -169,7 +279,12 @@ async function refreshStatus(): Promise<void> {
       persisted.alerted = false;
     }
     const delta = Math.max(0, rx - lastTransfer.rx) + Math.max(0, tx - lastTransfer.tx);
-    if (lastTransfer.seen) persisted.monthBytes += delta;
+    if (lastTransfer.seen) {
+      persisted.monthBytes += delta;
+      const today = dayKey();
+      persisted.usageDaily[today] = (persisted.usageDaily[today] ?? 0) + delta;
+      if (tick % 30 === 0) pruneUsage();
+    }
     lastTransfer = { rx, tx, seen: true };
     if (persisted.dataAlertGb > 0 && persisted.monthBytes > persisted.dataAlertGb * 1_000_000_000 && !persisted.alerted) {
       persisted.alerted = true;
@@ -179,7 +294,143 @@ async function refreshStatus(): Promise<void> {
     phase = "idle";
     pingMs = null;
     resetRates();
+    if (persisted.wantOn) {
+      void handleDrop("The tunnel service stopped.");
+      return;
+    }
   }
+  broadcast();
+}
+
+function pruneUsage(): void {
+  const cutoff = dayKey(400);
+  for (const key of Object.keys(persisted.usageDaily)) if (key < cutoff) delete persisted.usageDaily[key];
+  save();
+}
+
+/** Auto-reconnect with backoff, with a notification when it drops and when it's back. */
+async function handleDrop(reason: string): Promise<void> {
+  if (reconnecting) return;
+  reconnecting = true;
+  phase = "connecting";
+  pingMs = null;
+  failedPings = 0;
+  notify("GhostVPN dropped", `${reason} Reconnecting…`);
+  broadcast();
+  const delays = [1000, 3000, 6000, 12000, 20000, 30000];
+  for (let attempt = 0; persisted.wantOn; attempt += 1) {
+    try {
+      await tunnel.connect(confPath());
+      const status = await tunnel.status();
+      if (status.running) {
+        phase = "connected";
+        reconnecting = false;
+        if (persisted.profile) persisted.profile.connectedAt = Date.now();
+        resetRates();
+        leak = { checking: false, ipHidden: null, dnsHidden: null, ip: "" };
+        lastLeakAt = 0;
+        save();
+        notify("GhostVPN is back", "You're protected again.");
+        broadcast();
+        return;
+      }
+    } catch (error) {
+      message = friendly(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, delays[Math.min(attempt, delays.length - 1)]));
+  }
+  reconnecting = false;
+  phase = "idle";
+  broadcast();
+}
+
+/** IP and DNS leak check. Retries so a fresh tunnel isn't reported as leaking. */
+async function runLeak(): Promise<LeakState> {
+  if (phase !== "connected") {
+    leak = { checking: false, ipHidden: null, dnsHidden: null, ip: "" };
+    return leak;
+  }
+  leak = { ...leak, checking: true };
+  broadcast();
+  let hidden = false;
+  let ip = "";
+  for (let attempt = 0; attempt < 4 && phase === "connected"; attempt += 1) {
+    let inTunnel = false;
+    if (serverReady()) {
+      try {
+        const who = await requestPinned(invite(), os.hostname(), { path: "/v1/whoami", method: "GET" });
+        inTunnel = Boolean(who.inTunnel);
+        ip = String(who.ip || ip);
+      } catch {
+        // fall back to the public IP services
+      }
+    }
+    const seen = await publicIpAny();
+    if (seen) ip = seen;
+    hidden = inTunnel || (ip !== "" && ip === BAKED.host);
+    if (hidden) break;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  const ad = await resolveAd();
+  leak = {
+    checking: false,
+    ipHidden: phase === "connected" ? hidden : null,
+    dnsHidden: phase === "connected" ? (persisted.adBlock ? ad === "0.0.0.0" || ad === "" : hidden) : null,
+    ip,
+  };
+  lastLeakAt = Date.now();
+  broadcast();
+  return leak;
+}
+
+function invite(): { host: string; port: number; code: string; pin: string } {
+  return { host: BAKED.host, port: BAKED.port, code: BAKED.groupCode, pin: BAKED.certPin };
+}
+
+/** Admin calls: signed by this device's key when it's an admin device, else the token. */
+function adminRequest(route: string, method: "GET" | "POST", json?: unknown): ReturnType<typeof requestPinned> {
+  const config = persisted.profile?.configText;
+  if (me?.admin && config) {
+    return requestPinned(invite(), os.hostname(), { path: route, method, json: method === "POST" ? json ?? {} : undefined, headers: deviceHeaders(config, method, route) });
+  }
+  if (!persisted.adminToken) throw new InviteError("This device isn't an admin yet. Promote it from an admin device, or paste the admin token.");
+  return requestPinned(invite(), os.hostname(), { path: route, method, json: method === "POST" ? json ?? {} : undefined, token: persisted.adminToken });
+}
+
+async function refreshMe(body?: Record<string, unknown>): Promise<MeInfo | null> {
+  const config = persisted.profile?.configText;
+  if (!config || !serverReady()) return me;
+  try {
+    const method = body ? "POST" : "GET";
+    const reply = await requestPinned(invite(), os.hostname(), { path: "/v1/me", method, json: body, headers: deviceHeaders(config, method, "/v1/me") });
+    me = {
+      clientId: String(reply.clientId ?? ""),
+      name: String(reply.name ?? ""),
+      displayName: String(reply.displayName ?? ""),
+      avatar: String(reply.avatar ?? "ghost"),
+      admin: Boolean(reply.admin),
+      capGb: Number(reply.capGb ?? 0),
+      monthBytes: Number(reply.monthBytes ?? 0),
+      capped: Boolean(reply.capped),
+    };
+  } catch (error) {
+    if (body) throw error;
+  }
+  broadcast();
+  return me;
+}
+
+async function pingServer(): Promise<void> {
+  if (!serverReady()) return;
+  serverPingChecking = true;
+  broadcast();
+  const samples: number[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const value = await tcpPing(BAKED.host, BAKED.port, 3000);
+    if (value !== null) samples.push(value);
+  }
+  serverPing = samples.length ? Math.min(...samples) : null;
+  serverPingChecking = false;
   broadcast();
 }
 
@@ -192,7 +443,9 @@ async function applyPreferences(): Promise<void> {
   let text = profile.configText;
   text = /^DNS\s*=.*$/m.test(text) ? text.replace(/^DNS\s*=.*$/m, dnsLine) : text.replace(/^(Address\s*=.*)$/m, `$1\n${dnsLine}`);
   text = /^MTU\s*=.*$/m.test(text) ? text.replace(/^MTU\s*=.*$/m, mtuLine) : text.replace(/^(Address\s*=.*)$/m, `$1\n${mtuLine}`);
-  if (text === profile.configText) return;
+  const before = effectiveText(profile.configText);
+  if (persisted.splitExcludes.length) persisted.resolvedExcludes = await resolveExcludes(persisted.splitExcludes);
+  if (text === profile.configText && effectiveText(text) === before) return;
   profile.configText = text;
   save();
   if (phase === "connected") {
@@ -240,10 +493,12 @@ async function ensureEnrolled(): Promise<void> {
     configText,
   };
   save();
+  void refreshMe();
 }
 
 async function connect(): Promise<AppState> {
   if (phase === "connecting") return snapshot();
+  persisted.wantOn = true;
   phase = "connecting";
   message = null;
   broadcast();
@@ -262,10 +517,14 @@ async function connect(): Promise<AppState> {
     return snapshot();
   }
   try {
+    if (persisted.splitExcludes.length) persisted.resolvedExcludes = await resolveExcludes(persisted.splitExcludes);
     save();
     await tunnel.connect(confPath());
     if (persisted.startOnBoot) await tunnel.setServiceStart("auto");
     phase = "connected";
+    failedPings = 0;
+    leak = { checking: false, ipHidden: null, dnsHidden: null, ip: "" };
+    lastLeakAt = Date.now() - 17_000; // first check ~3 s after connecting
     if (persisted.profile) persisted.profile.connectedAt = Date.now();
     save();
     if (persisted.killSwitch) {
@@ -284,6 +543,14 @@ async function connect(): Promise<AppState> {
 }
 
 async function disconnect(): Promise<AppState> {
+  persisted.wantOn = false;
+  save();
+  if (reconnecting) {
+    reconnecting = false;
+    phase = "idle";
+    broadcast();
+    return snapshot();
+  }
   if (phase === "connecting" || phase === "disconnecting") return snapshot();
   phase = "disconnecting";
   broadcast();
@@ -292,6 +559,7 @@ async function disconnect(): Promise<AppState> {
     phase = "idle";
     pingMs = null;
     resetRates();
+    leak = { checking: false, ipHidden: null, dnsHidden: null, ip: "" };
     message = persisted.killSwitch
       ? "Disconnected. If the kill switch is still holding traffic, turn it off in Settings or connect again."
       : null;
@@ -392,6 +660,11 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     persisted = load();
+    app.setAppUserModelId("family.ghost.vpn");
+    void helloAvailable().then((value) => {
+      hello = value;
+      broadcast();
+    });
     if (process.defaultApp) {
       app.setAsDefaultProtocolClient("ghostvpn", process.execPath, [path.resolve(process.argv[1] ?? "")]);
     } else {
@@ -436,11 +709,13 @@ if (!gotLock) {
       void refreshStatus();
     }, 2000);
     void maybeAutoConnect();
+    void refreshMe();
+    void pingServer();
   });
 }
 
 async function maybeAutoConnect(): Promise<void> {
-  if (!persisted.connectOnLaunch && !process.argv.includes("--autostart")) return;
+  if (!persisted.connectOnLaunch && !process.argv.includes("--autostart") && !persisted.wantOn) return;
   networkName = await currentNetwork();
   if (networkName && persisted.trustedNetworks.some((item) => item.toLowerCase() === networkName.toLowerCase())) {
     message = `Staying off on ${networkName}.`;
@@ -561,39 +836,164 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
     broadcast();
     return snapshot();
   }
+  const local = await localCommand(name, payload);
+  if (local !== undefined) return local;
   if (!serverReady()) throw new InviteError("This build is waiting for the London server.");
-  const invite = { host: BAKED.host, port: BAKED.port, code: BAKED.groupCode, pin: BAKED.certPin };
   if (name === "stats") {
-    return requestPinned(invite, os.hostname(), { path: "/v1/stats", method: "GET" });
+    return requestPinned(invite(), os.hostname(), { path: "/v1/stats", method: "GET" });
+  }
+  if (name === "me") return refreshMe();
+  if (name === "saveProfile") {
+    await refreshMe({ displayName: String(payload.displayName || "").slice(0, 32), avatar: String(payload.avatar || "ghost") });
+    return snapshot();
   }
   if (name === "peers") {
-    if (!persisted.adminToken) throw new InviteError("Unlock admin with your admin token first.");
-    return requestPinned(invite, os.hostname(), { path: "/v1/admin/peers", method: "GET", token: persisted.adminToken });
+    if (!me && persisted.profile) await refreshMe();
+    return adminRequest("/v1/admin/peers", "GET");
   }
   if (name === "kick" || name === "block") {
-    if (!persisted.adminToken) throw new InviteError("Unlock admin with your admin token first.");
     const id = String(payload.id || "").replace(/[^A-Za-z0-9_-]/g, "");
-    return requestPinned(invite, os.hostname(), {
-      path: `/v1/admin/peers/${id}/${name}`,
-      json: {},
-      token: persisted.adminToken,
-    });
+    return adminRequest(`/v1/admin/peers/${id}/${name}`, "POST", {});
+  }
+  if (name === "editPeer") {
+    const id = String(payload.id || "").replace(/[^A-Za-z0-9_-]/g, "");
+    const body: Record<string, unknown> = {};
+    for (const key of ["displayName", "avatar", "capGb", "admin"]) if (payload[key] !== undefined) body[key] = payload[key];
+    const reply = await adminRequest(`/v1/admin/peers/${id}/profile`, "POST", body);
+    if (me && id === me.clientId) await refreshMe();
+    return reply;
   }
   if (name === "leak") {
-    const ip = await publicIp().catch(() => "");
-    const adResolves = await new Promise<string>((resolve) => {
-      dns.lookup("doubleclick.net", { family: 4 }, (error, address) => resolve(error ? "" : address));
-    });
-    return {
-      ip,
-      ipHidden: ip !== "" && ip === BAKED.host,
-      dnsHidden: phase === "connected" && persisted.adBlock && (adResolves === "0.0.0.0" || adResolves === ""),
-    };
+    return runLeak();
   }
   if (name === "speed") {
     return speedTest();
   }
   return snapshot();
+}
+
+/** Commands that don't need the server. Returns undefined when it isn't one of them. */
+async function localCommand(name: string, payload: Record<string, unknown>): Promise<unknown> {
+  if (name === "theme") {
+    const theme = String(payload.theme || "violet");
+    if (theme === "violet" || theme === "ember" || theme === "ice") persisted.theme = theme;
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "dropAlerts") {
+    persisted.dropAlerts = Boolean(payload.enabled);
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "tour") {
+    persisted.tourDone = true;
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "split") {
+    const items = (Array.isArray(payload.excludes) ? payload.excludes : [])
+      .map((item) => String(item).trim().toLowerCase())
+      .filter((item) => /^(\d+\.\d+\.\d+\.\d+(\/\d{1,2})?|[a-z0-9.-]+\.[a-z]{2,})$/.test(item))
+      .slice(0, 64);
+    persisted.splitExcludes = [...new Set(items)];
+    persisted.resolvedExcludes = await resolveExcludes(persisted.splitExcludes);
+    save();
+    if (phase === "connected") {
+      try {
+        await tunnel.connect(confPath());
+      } catch (error) {
+        message = friendly(error);
+      }
+    }
+    broadcast();
+    return snapshot();
+  }
+  if (name === "lockSet") {
+    const pin = String(payload.pin || "");
+    if (!/^\d{4,8}$/.test(pin)) throw new InviteError("Use a 4 to 8 digit PIN.");
+    const { salt, hash } = hashPin(pin);
+    persisted.lockSalt = salt;
+    persisted.lockHash = hash;
+    unlockedSession = true;
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "lockClear") {
+    if (persisted.lockHash && !unlockedSession) throw new InviteError("Unlock first.");
+    persisted.lockSalt = "";
+    persisted.lockHash = "";
+    save();
+    broadcast();
+    return snapshot();
+  }
+  if (name === "unlock") {
+    if (!checkPin(String(payload.pin || ""), persisted.lockSalt, persisted.lockHash)) throw new InviteError("That PIN isn't right.");
+    unlockedSession = true;
+    broadcast();
+    return snapshot();
+  }
+  if (name === "hello") {
+    if (!(await helloVerify())) throw new InviteError("Windows Hello didn't verify you.");
+    unlockedSession = true;
+    broadcast();
+    return snapshot();
+  }
+  if (name === "relock") {
+    unlockedSession = false;
+    broadcast();
+    return snapshot();
+  }
+  if (name === "pingServers") {
+    await pingServer();
+    return snapshot();
+  }
+  if (name === "selectServer") {
+    persisted.serverId = "london";
+    save();
+    return snapshot();
+  }
+  if (name === "updateCheck") {
+    update = { ...update, checking: true, error: null };
+    broadcast();
+    try {
+      const latest = await latestRelease();
+      const isNewer = Boolean(latest && newer(latest.version, app.getVersion()));
+      update = { checking: false, latest: isNewer ? latest!.version : null, url: isNewer ? latest!.url : null, upToDate: !isNewer, progress: null, error: null };
+    } catch {
+      update = { ...update, checking: false, error: "Couldn't reach GitHub to check for updates." };
+    }
+    broadcast();
+    return snapshot();
+  }
+  if (name === "updateInstall") {
+    const url = update.url;
+    if (!url) return snapshot();
+    update = { ...update, progress: 0, error: null };
+    broadcast();
+    try {
+      let last = 0;
+      const file = await download(url, (fraction) => {
+        update = { ...update, progress: fraction };
+        if (fraction - last > 0.02) {
+          last = fraction;
+          broadcast();
+        }
+      });
+      update = { ...update, progress: 1 };
+      broadcast();
+      runInstaller(file);
+      setTimeout(() => app.quit(), 800);
+    } catch (error) {
+      update = { ...update, progress: null, error: friendly(error) };
+      broadcast();
+    }
+    return snapshot();
+  }
+  return undefined;
 }
 
 app.on("window-all-closed", () => {

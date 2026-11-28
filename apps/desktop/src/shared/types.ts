@@ -24,6 +24,7 @@ export type AppState = {
   ghostMode: boolean;
   gamingMode: boolean;
   accent: "mint" | "violet" | "cyan";
+  theme: ThemeId;
   trustedNetworks: string[];
   adminUnlocked: boolean;
   networkName: string;
@@ -38,6 +39,41 @@ export type AppState = {
   upBps: number;
   history: number[];
   version: string;
+  // v1.5
+  reconnecting: boolean;
+  dropAlerts: boolean;
+  wantOn: boolean;
+  handshakeAgeSec: number | null;
+  leak: LeakState;
+  splitExcludes: string[];
+  lockEnabled: boolean;
+  locked: boolean;
+  helloAvailable: boolean;
+  tourDone: boolean;
+  serverId: string;
+  servers: ServerView[];
+  usageDaily: Array<[string, number]>;
+  usageMonthly: Array<[string, number]>;
+  me: MeInfo | null;
+  deviceAdmin: boolean;
+  update: UpdateInfo;
+};
+
+export type ThemeId = "violet" | "ember" | "ice";
+
+export type LeakState = { checking: boolean; ipHidden: boolean | null; dnsHidden: boolean | null; ip: string };
+
+export type ServerView = { id: string; name: string; location: string; host: string; countryCode: string; pingMs: number | null; checking: boolean };
+
+export type MeInfo = { clientId: string; name: string; displayName: string; avatar: string; admin: boolean; capGb: number; monthBytes: number; capped: boolean };
+
+export type UpdateInfo = {
+  checking: boolean;
+  latest: string | null;
+  url: string | null;
+  upToDate: boolean;
+  progress: number | null;
+  error: string | null;
 };
 
 export type ServerStats = {
@@ -48,6 +84,8 @@ export type ServerStats = {
   transferBytes?: number;
   blocked?: number | null;
   queries?: number | null;
+  blockedSeries?: number[];
+  queriesSeries?: number[];
 };
 
 export type PeerRow = {
@@ -58,6 +96,13 @@ export type PeerRow = {
   lastHandshake?: string | null;
   blocked?: boolean;
   enabled?: boolean;
+  displayName?: string;
+  avatar?: string;
+  admin?: boolean;
+  capGb?: number;
+  capped?: boolean;
+  monthBytes?: number;
+  you?: boolean;
 };
 
 export type ImportResult = {

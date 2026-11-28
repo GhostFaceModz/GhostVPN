@@ -31,7 +31,7 @@ class GhostTile : TileService() {
 
     override fun onClick() {
         val store = ProfileStore(this)
-        val config = store.readConfig()
+        val config = store.effectiveConfig()
         val controller = TunnelController.get(this)
         if (config == null || GoBackend.VpnService.prepare(this) != null) {
             openApp()
@@ -41,6 +41,7 @@ class GhostTile : TileService() {
         refresh(!up)
         thread(name = "ghostvpn-tile") {
             try {
+                store.wantOn = !up
                 if (up) controller.down() else controller.up(config)
             } catch (_: Exception) {
             }

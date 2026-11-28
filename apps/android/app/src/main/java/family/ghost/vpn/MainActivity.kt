@@ -2,7 +2,6 @@ package family.ghost.vpn
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
@@ -10,11 +9,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import family.ghost.vpn.ui.GhostViewModel
 import family.ghost.vpn.ui.GhostVpnApp
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private var inviteLink by mutableStateOf<String?>(null)
     private var toggleRequest by mutableIntStateOf(0)
 

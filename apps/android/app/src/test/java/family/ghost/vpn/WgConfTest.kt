@@ -36,6 +36,8 @@ class WgConfTest {
         assertTrue(summary.valid)
         assertEquals("10.8.0.1", summary.gateway)
         assertEquals("10.8.0.1", gatewayFrom("10.8.0.2/24"))
+        // wg-easy hands out /32 peer addresses; the server is still .1 (1.4 pinged .5 here).
+        assertEquals("10.8.0.1", gatewayFrom("10.8.0.4/32"))
         assertTrue(summary.fullTunnel)
         assertEquals("1.5 KB", formatBytes(1536))
         assertEquals("—", formatBytes(null))

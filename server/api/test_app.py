@@ -214,5 +214,47 @@ class InviteApiTest(unittest.TestCase):
             server.shutdown()
 
 
+class DeviceAuthTest(unittest.TestCase):
+    """X25519 + HMAC device signatures used for /v1/me and key-based admin."""
+
+    def test_x25519_rfc7748_vector(self) -> None:
+        k = bytes.fromhex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+        u = bytes.fromhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+        self.assertEqual(api.x25519(k, u).hex(), "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+
+    def test_shared_secret_is_symmetric(self) -> None:
+        import os as _os
+
+        base = (9).to_bytes(32, "little")
+        a, b = _os.urandom(32), _os.urandom(32)
+        self.assertEqual(api.x25519(a, api.x25519(b, base)), api.x25519(b, api.x25519(a, base)))
+
+    def test_signed_request_maps_to_client(self) -> None:
+        import base64
+        import os as _os
+        import time
+
+        base = (9).to_bytes(32, "little")
+        server_priv, device_priv = _os.urandom(32), _os.urandom(32)
+        server_pub = api.x25519(server_priv, base)
+        device_pub = base64.b64encode(api.x25519(device_priv, base)).decode()
+        if True:
+            handler = object.__new__(api.App)
+            handler._shared = {}
+            handler._server_private_key = lambda: server_priv  # type: ignore[method-assign]
+            handler._client_for_key = lambda key: "7" if key == device_pub else (_ for _ in ()).throw(api.ApiError(403, "unknown", "no"))  # type: ignore[method-assign]
+            shared = api.x25519(device_priv, server_pub)
+            stamp = str(int(time.time()))
+            headers = {"X-Ghost-Key": device_pub, "X-Ghost-Time": stamp, "X-Ghost-Sig": api.device_signature(shared, "GET", "/v1/me", stamp)}
+            self.assertEqual(handler._device(headers, "GET", "/v1/me"), "7")
+            headers["X-Ghost-Sig"] = api.device_signature(shared, "POST", "/v1/me", stamp)
+            with self.assertRaises(api.ApiError):
+                handler._device(headers, "GET", "/v1/me")
+            old = str(int(time.time()) - 900)
+            headers = {"X-Ghost-Key": device_pub, "X-Ghost-Time": old, "X-Ghost-Sig": api.device_signature(shared, "GET", "/v1/me", old)}
+            with self.assertRaises(api.ApiError):
+                handler._device(headers, "GET", "/v1/me")
+
+
 if __name__ == "__main__":
     unittest.main()

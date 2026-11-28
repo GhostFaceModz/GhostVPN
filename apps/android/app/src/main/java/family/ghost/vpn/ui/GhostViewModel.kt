@@ -1,15 +1,29 @@
 package family.ghost.vpn.ui
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wireguard.android.backend.Tunnel
+import family.ghost.vpn.BuildConfig
+import family.ghost.vpn.MainActivity
+import family.ghost.vpn.R
+import family.ghost.vpn.data.AppEntry
+import family.ghost.vpn.data.DeviceAuth
 import family.ghost.vpn.data.InviteException
 import family.ghost.vpn.data.ProductConfig
 import family.ghost.vpn.data.ProfileStore
+import family.ghost.vpn.data.Release
+import family.ghost.vpn.data.ServerEntry
+import family.ghost.vpn.data.Updater
 import family.ghost.vpn.data.enrollDevice
-import family.ghost.vpn.data.publicIp
+import family.ghost.vpn.data.launchableApps
+import family.ghost.vpn.data.publicIpAny
 import family.ghost.vpn.data.redeemInvite
 import family.ghost.vpn.data.requestPinned
 import family.ghost.vpn.data.speedTest
@@ -26,13 +40,19 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 enum class Phase { Idle, Connecting, Connected, Disconnecting, Error }
+
+enum class Quality(val label: String, val bars: Int) { Excellent("Excellent", 4), Good("Good", 3), Fair("Fair", 2), Poor("Poor", 1), Unknown("Checking", 0) }
 
 data class Peer(
     val clientId: String,
@@ -40,6 +60,25 @@ data class Peer(
     val bytes: Long,
     val online: Boolean,
     val blocked: Boolean,
+    val displayName: String = "",
+    val avatar: String = "ghost",
+    val admin: Boolean = false,
+    val capGb: Double = 0.0,
+    val monthBytes: Long = 0,
+    val capped: Boolean = false,
+    val you: Boolean = false,
+) {
+    val title get() = displayName.ifBlank { name }
+}
+
+data class ServerView(val entry: ServerEntry, val pingMs: Int? = null, val checking: Boolean = false)
+
+data class UpdateState(
+    val checking: Boolean = false,
+    val latest: Release? = null,
+    val upToDate: Boolean = false,
+    val progress: Float? = null,
+    val error: String? = null,
 )
 
 data class UiState(
@@ -62,6 +101,8 @@ data class UiState(
     val enrolling: Boolean = false,
     val setupError: String? = null,
     val serverReady: Boolean = false,
+    val reconnecting: Boolean = false,
+    val handshakeAgeSec: Long? = null,
     // Settings
     val autoConnect: Boolean = true,
     val publicWifi: Boolean = true,
@@ -72,12 +113,28 @@ data class UiState(
     val dataAlerts: Boolean = true,
     val dataAlertGb: Int = 10,
     val gamingMode: Boolean = false,
+    val dropAlerts: Boolean = true,
+    val theme: String = "violet",
+    val appLock: Boolean = false,
     val askKillSwitch: Boolean = false,
     val askBoot: Boolean = false,
+    val tourDone: Boolean = true,
+    // Split tunnelling
+    val excludedApps: Set<String> = emptySet(),
+    val apps: List<AppEntry> = emptyList(),
+    val appsLoading: Boolean = false,
+    // Servers
+    val servers: List<ServerView> = emptyList(),
+    val serverId: String = "london",
     // Server counters (GET /v1/stats)
     val online: Int? = null,
     val blocked: Long? = null,
     val queries: Long? = null,
+    val blockedSeries: List<Int> = emptyList(),
+    // History (stored on this phone)
+    val usageDaily: List<Pair<String, Long>> = emptyList(),
+    val usageMonthly: List<Pair<String, Long>> = emptyList(),
+    val adsDaily: List<Pair<String, Long>> = emptyList(),
     // Leak check
     val leakChecking: Boolean = false,
     val ipHidden: Boolean? = null,
@@ -88,14 +145,32 @@ data class UiState(
     val speedDown: Double? = null,
     val speedUp: Double? = null,
     val speedPing: Int? = null,
+    // This device's profile on the server
+    val myName: String = "",
+    val myAvatar: String = "ghost",
+    val deviceAdmin: Boolean = false,
     // Admin
     val adminUnlocked: Boolean = false,
     val peers: List<Peer> = emptyList(),
     val adminBusy: Boolean = false,
     val adminError: String? = null,
+    // Updates
+    val update: UpdateState = UpdateState(),
+    val installFile: String? = null,
+    val version: String = BuildConfig.VERSION_NAME,
 ) {
     val connected get() = phase == Phase.Connected
     val sessionBytes get() = rx + tx
+    val quality: Quality
+        get() = when {
+            !connected -> Quality.Unknown
+            reconnecting -> Quality.Poor
+            pingMs == null -> Quality.Unknown
+            pingMs < 60 -> Quality.Excellent
+            pingMs < 120 -> Quality.Good
+            pingMs < 220 -> Quality.Fair
+            else -> Quality.Poor
+        }
 }
 
 const val DOWNLOAD_LINK = "https://github.com/GhostFaceModz/GhostVPN/releases/latest"
@@ -110,14 +185,20 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     private var lastRx = -1L
     private var lastTx = -1L
     private var lastSample = 0L
+    private var lastLeak = 0L
+    private var failedPings = 0
 
     init {
+        Ghost.theme = GhostTheme.of(store.theme)
         controller.listener = { tunnelState ->
             if (tunnelState == Tunnel.State.UP) {
                 markConnected()
             } else {
+                val wasUp = _state.value.connected
                 store.connectedAt = 0
-                _state.update { it.copy(phase = Phase.Idle, connectedAt = 0, downBps = 0, upBps = 0) }
+                _state.update { it.copy(phase = Phase.Idle, connectedAt = 0, downBps = 0, upBps = 0, pingMs = null, ipHidden = null, dnsHidden = null) }
+                // Dropped by the system (not by the user): say so and bring it back.
+                if (wasUp && store.wantOn) handleDrop("The tunnel closed unexpectedly.")
             }
             pushWidget()
         }
@@ -127,15 +208,22 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 if (_state.value.connected) {
                     sample()
-                    if (tick % 3 == 0) _state.update { it.copy(pingMs = ping(it.gateway)) }
+                    if (tick % 3 == 0) checkHealth()
                     if (tick % 20 == 0) refreshServerStats()
                     if (tick % 5 == 0) pushWidget()
+                    val leakEvery = if (_state.value.ipHidden == true) 300_000L else 20_000L
+                    if (System.currentTimeMillis() - lastLeak > leakEvery) runLeakCheck()
                 }
                 tick += 1
                 delay(1000)
             }
         }
-        viewModelScope.launch(Dispatchers.IO) { refreshServerStats() }
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshServerStats()
+            refreshHistory()
+            refreshMe()
+            pingServers()
+        }
     }
 
     // ----- Connect, enrol, disconnect -----
@@ -143,15 +231,15 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     fun connect() {
         if (_state.value.phase == Phase.Connecting) return
         _state.update { it.copy(phase = Phase.Connecting, message = null) }
+        store.wantOn = true
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val config = store.readConfig() ?: enrollFresh()
-                controller.up(applyPreferences(config))
+                if (store.readConfig() == null) enrollFresh()
+                controller.up(store.effectiveConfig() ?: throw InviteException("The tunnel isn't set up yet."))
                 notifyStatus(true)
                 markConnected()
                 _state.update { it.copy(hasProfile = true, message = null, name = store.name) }
-                delay(2500)
-                runLeakCheck()
+                refreshMe()
             } catch (error: Exception) {
                 _state.update {
                     it.copy(phase = Phase.Error, message = friendlyError(error, "The tunnel didn't come up."))
@@ -164,7 +252,9 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         if (store.connectedAt == 0L) store.connectedAt = System.currentTimeMillis()
         lastRx = -1
         lastTx = -1
-        _state.update { it.copy(phase = Phase.Connected, connectedAt = store.connectedAt) }
+        failedPings = 0
+        lastLeak = System.currentTimeMillis() - 17_000L // first leak check ~3s after connecting
+        _state.update { it.copy(phase = Phase.Connected, connectedAt = store.connectedAt, reconnecting = false) }
     }
 
     /**
@@ -237,28 +327,16 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             append("\nPersistentKeepalive = ").append(session.optInt("persistentKeepalive", 25)).append('\n')
         }
         store.writeConfig(text, session.optString("serverName", product.serverName))
+        val summary = parseWgConfig(text)
+        _state.update { it.copy(gateway = summary.gateway, endpoint = summary.endpoint, fullTunnel = summary.fullTunnel) }
         return text
-    }
-
-    /** Ad blocking picks the DNS server; gaming mode picks a smaller MTU. */
-    private fun applyPreferences(config: String): String {
-        val dns = if (store.adBlock || store.ghostMode) "10.8.0.1" else "1.1.1.1"
-        val mtu = if (store.gamingMode) "1280" else "1420"
-        return config.lines().joinToString("\n") { line ->
-            when {
-                line.trimStart().startsWith("DNS", ignoreCase = true) && line.contains("=") -> "DNS = $dns"
-                line.trimStart().startsWith("MTU", ignoreCase = true) && line.contains("=") -> "MTU = $mtu"
-                else -> line
-            }
-        }
     }
 
     private fun reconnectIfUp() {
         if (!_state.value.connected) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val config = store.readConfig() ?: return@launch
-                controller.up(applyPreferences(config))
+                controller.up(store.effectiveConfig() ?: return@launch)
             } catch (error: Exception) {
                 _state.update { it.copy(message = friendlyError(error, "Couldn't apply that change.")) }
             }
@@ -266,7 +344,8 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() {
-        _state.update { it.copy(phase = Phase.Disconnecting) }
+        store.wantOn = false
+        _state.update { it.copy(phase = Phase.Disconnecting, reconnecting = false) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 controller.down()
@@ -290,6 +369,49 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ----- Health: ping, handshake, drops and auto-reconnect -----
+
+    private fun checkHealth() {
+        val ping = ping(_state.value.gateway.ifBlank { "10.8.0.1" })
+        val age = controller.handshakeAgeMs()
+        failedPings = if (ping == null) failedPings + 1 else 0
+        _state.update { it.copy(pingMs = ping ?: it.pingMs.takeIf { failedPings < 3 }, handshakeAgeSec = age?.div(1000)) }
+        val since = System.currentTimeMillis() - store.connectedAt
+        // WireGuard re-handshakes every two minutes while traffic flows (keepalive is 25s).
+        val stale = age != null && age > 185_000L
+        val silent = failedPings >= 4 && (age == null || age > 150_000L)
+        if (since > 30_000L && (stale || silent) && !_state.value.reconnecting) {
+            handleDrop("The connection to London went quiet.")
+        } else if (_state.value.reconnecting && ping != null && (age ?: 0) < 150_000L) {
+            _state.update { it.copy(reconnecting = false) }
+            notifyDrop(back = true)
+        }
+    }
+
+    private fun handleDrop(reason: String) {
+        _state.update { it.copy(reconnecting = true, message = null) }
+        notifyDrop(back = false, reason = reason)
+        viewModelScope.launch(Dispatchers.IO) {
+            var attempt = 0
+            while (store.wantOn && attempt < 6) {
+                delay(listOf(1500L, 3000L, 5000L, 10_000L, 20_000L, 30_000L)[attempt])
+                attempt += 1
+                try {
+                    if (android.net.VpnService.prepare(getApplication()) != null) break
+                    controller.up(store.effectiveConfig() ?: break)
+                    delay(4000)
+                    if (ping(_state.value.gateway.ifBlank { "10.8.0.1" }) != null) {
+                        markConnected()
+                        notifyDrop(back = true)
+                        return@launch
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            _state.update { it.copy(reconnecting = false) }
+        }
+    }
+
     // ----- Live numbers -----
 
     private fun sample() {
@@ -299,9 +421,12 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         var up = 0L
         if (lastRx >= 0 && now > lastSample) {
             val seconds = (now - lastSample) / 1000.0
-            down = ((rx - lastRx).coerceAtLeast(0) / seconds).toLong()
-            up = ((tx - lastTx).coerceAtLeast(0) / seconds).toLong()
-            addMonthBytes((rx - lastRx).coerceAtLeast(0) + (tx - lastTx).coerceAtLeast(0))
+            val dRx = (rx - lastRx).coerceAtLeast(0)
+            val dTx = (tx - lastTx).coerceAtLeast(0)
+            down = (dRx / seconds).toLong()
+            up = (dTx / seconds).toLong()
+            addMonthBytes(dRx + dTx)
+            store.addUsage(dRx + dTx)
         }
         lastRx = rx
         lastTx = tx
@@ -333,26 +458,75 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         if (!product.ready) return
         try {
             val json = requestPinned(product.host, product.port, product.certPin, "GET", "/v1/stats", null, null)
+            val series = json.optJSONArray("blockedSeries")
+            val blockedSeries = (0 until (series?.length() ?: 0)).map { series!!.optInt(it) }
+            if (json.optString("timeUnits") == "hours" && blockedSeries.isNotEmpty()) {
+                val hoursToday = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) + 1
+                store.recordAdsToday(blockedSeries.takeLast(hoursToday).sum().toLong())
+            }
             _state.update {
                 it.copy(
                     online = json.optInt("online"),
                     blocked = if (json.isNull("blocked")) null else json.optLong("blocked"),
                     queries = if (json.isNull("queries")) null else json.optLong("queries"),
+                    blockedSeries = blockedSeries,
                 )
             }
+            refreshHistory()
         } catch (_: Exception) {
             // Counters are a nice-to-have; the tunnel doesn't depend on them.
         }
+    }
+
+    private fun refreshHistory() {
+        _state.update {
+            it.copy(
+                usageDaily = store.daily("usageDaily", 14),
+                usageMonthly = store.monthly("usageDaily", 6),
+                adsDaily = store.daily("adsDaily", 14),
+            )
+        }
+    }
+
+    // ----- Servers -----
+
+    fun pingServers() {
+        _state.update { s -> s.copy(servers = product.servers.map { ServerView(it, checking = true) }) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val views = product.servers.map { entry -> ServerView(entry, tcpRtt(entry.host, entry.port)) }
+            _state.update { it.copy(servers = views) }
+        }
+    }
+
+    fun selectServer(id: String) {
+        if (id == store.serverId) return
+        store.serverId = id
+        _state.update { it.copy(serverId = id) }
     }
 
     // ----- Leak check and speed test -----
 
     fun runLeakCheck() {
         if (_state.value.leakChecking) return
+        lastLeak = System.currentTimeMillis()
         _state.update { it.copy(leakChecking = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val ip = try { publicIp() } catch (_: Exception) { "" }
-            val ipHidden = ip.isNotBlank() && ip == product.host
+            var ip = ""
+            var ipHidden = false
+            // Two signals, retried because the first seconds after connecting can fail:
+            // 1) the public IPv4 the internet sees equals the London server;
+            // 2) our own API sees the request arrive from inside the server (through the tunnel).
+            for (attempt in 0 until 4) {
+                ip = publicIpAny()
+                val inTunnel = try {
+                    requestPinned(product.host, product.port, product.certPin, "GET", "/v1/whoami", null, null).optBoolean("inTunnel")
+                } catch (_: Exception) {
+                    false
+                }
+                ipHidden = (ip.isNotBlank() && ip == product.host) || inTunnel
+                if (ipHidden || !_state.value.connected) break
+                delay(3000)
+            }
             // AdGuard on the server answers 0.0.0.0 for ad domains. Seeing that proves the
             // phone's DNS goes through the tunnel to our resolver.
             val dnsHidden = try {
@@ -383,6 +557,16 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutoConnect(enabled: Boolean) { store.autoConnect = enabled; _state.update { it.copy(autoConnect = enabled) } }
     fun setPublicWifi(enabled: Boolean) { store.publicWifi = enabled; _state.update { it.copy(publicWifi = enabled) } }
     fun setDataAlerts(enabled: Boolean) { store.dataAlerts = enabled; store.alerted = false; _state.update { it.copy(dataAlerts = enabled) } }
+    fun setDataAlertGb(gb: Int) { store.dataAlertGb = gb; store.alerted = false; _state.update { it.copy(dataAlertGb = gb) } }
+    fun setDropAlerts(enabled: Boolean) { store.dropAlerts = enabled; _state.update { it.copy(dropAlerts = enabled) } }
+    fun setAppLock(enabled: Boolean) { store.appLock = enabled; _state.update { it.copy(appLock = enabled) } }
+    fun finishTour() { store.tourDone = true; _state.update { it.copy(tourDone = true) } }
+
+    fun setTheme(id: String) {
+        store.theme = id
+        Ghost.theme = GhostTheme.of(id)
+        _state.update { it.copy(theme = id) }
+    }
 
     fun setAdBlock(enabled: Boolean) {
         store.adBlock = enabled
@@ -421,25 +605,88 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ----- Admin -----
+    // ----- Split tunnelling -----
+
+    fun loadApps() {
+        if (_state.value.apps.isNotEmpty() || _state.value.appsLoading) return
+        _state.update { it.copy(appsLoading = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val apps = try { launchableApps(getApplication()) } catch (_: Exception) { emptyList() }
+            _state.update { it.copy(apps = apps, appsLoading = false) }
+        }
+    }
+
+    fun setExcluded(packageName: String, excluded: Boolean) {
+        val next = if (excluded) store.excludedApps + packageName else store.excludedApps - packageName
+        store.excludedApps = next
+        _state.update { it.copy(excludedApps = next) }
+    }
+
+    /** Apply the app list (one reconnect, not one per tap). */
+    fun applySplitTunnel() = reconnectIfUp()
+
+    // ----- This device's profile, and admin -----
+
+    private fun signed(method: String, path: String) = DeviceAuth.headers(store.readConfig(), method, path)
+
+    private fun adminCall(method: String, path: String, body: JSONObject?): JSONObject {
+        val s = _state.value
+        return if (s.deviceAdmin) {
+            requestPinned(product.host, product.port, product.certPin, method, path, body, null, signed(method, path))
+        } else {
+            requestPinned(product.host, product.port, product.certPin, method, path, body, store.adminToken)
+        }
+    }
+
+    fun refreshMe() {
+        if (!product.ready || store.readConfig() == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val me = requestPinned(product.host, product.port, product.certPin, "GET", "/v1/me", null, null, signed("GET", "/v1/me"))
+                val admin = me.optBoolean("admin")
+                _state.update {
+                    it.copy(
+                        myName = me.optString("displayName"), myAvatar = me.optString("avatar", "ghost"),
+                        deviceAdmin = admin, adminUnlocked = admin || store.adminToken.isNotBlank(),
+                    )
+                }
+                if (admin) refreshPeers()
+            } catch (_: Exception) {
+                // Older server or offline: the token path still works.
+            }
+        }
+    }
+
+    fun saveProfile(displayName: String, avatar: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val body = JSONObject().put("displayName", displayName.trim().take(32)).put("avatar", avatar)
+                val me = requestPinned(product.host, product.port, product.certPin, "POST", "/v1/me", body, null, signed("POST", "/v1/me"))
+                _state.update { it.copy(myName = me.optString("displayName"), myAvatar = me.optString("avatar", "ghost")) }
+            } catch (error: Exception) {
+                _state.update { it.copy(message = friendlyError(error, "Couldn't save your profile.")) }
+            }
+        }
+    }
 
     fun unlockAdmin(token: String) {
         store.adminToken = token.trim()
-        _state.update { it.copy(adminUnlocked = store.adminToken.isNotBlank()) }
+        _state.update { it.copy(adminUnlocked = it.deviceAdmin || store.adminToken.isNotBlank()) }
         refreshPeers()
     }
 
     fun lockAdmin() {
         store.adminToken = ""
-        _state.update { it.copy(adminUnlocked = false, peers = emptyList(), adminError = null) }
+        _state.update { it.copy(adminUnlocked = it.deviceAdmin, peers = if (it.deviceAdmin) it.peers else emptyList(), adminError = null) }
     }
 
     fun refreshPeers() {
-        if (store.adminToken.isBlank() || !product.ready) return
+        val s = _state.value
+        if ((!s.deviceAdmin && store.adminToken.isBlank()) || !product.ready) return
         _state.update { it.copy(adminBusy = true, adminError = null) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val json = requestPinned(product.host, product.port, product.certPin, "GET", "/v1/admin/peers", null, store.adminToken)
+                val json = adminCall("GET", "/v1/admin/peers", null)
                 val rows = json.optJSONArray("peers")
                 val peers = (0 until (rows?.length() ?: 0)).map { index -> peerFrom(rows!!.getJSONObject(index)) }
                 _state.update { it.copy(adminBusy = false, peers = peers) }
@@ -450,12 +697,10 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun kick(clientId: String, block: Boolean) {
-        if (store.adminToken.isBlank()) return
         _state.update { it.copy(adminBusy = true) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val action = if (block) "block" else "kick"
-                requestPinned(product.host, product.port, product.certPin, "POST", "/v1/admin/peers/$clientId/$action", JSONObject(), store.adminToken)
+                adminCall("POST", "/v1/admin/peers/$clientId/${if (block) "block" else "kick"}", JSONObject())
             } catch (error: Exception) {
                 _state.update { it.copy(adminError = friendlyError(error, "That didn't work.")) }
             }
@@ -463,11 +708,29 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Admin: rename, avatar, monthly cap (0 = none) and promote/demote. */
+    fun editPeer(clientId: String, displayName: String?, avatar: String?, capGb: Double?, admin: Boolean?) {
+        _state.update { it.copy(adminBusy = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val body = JSONObject()
+                displayName?.let { body.put("displayName", it.trim().take(32)) }
+                avatar?.let { body.put("avatar", it) }
+                capGb?.let { body.put("capGb", it) }
+                admin?.let { body.put("admin", it) }
+                adminCall("POST", "/v1/admin/peers/$clientId/profile", body)
+            } catch (error: Exception) {
+                _state.update { it.copy(adminError = friendlyError(error, "Couldn't save that.")) }
+            }
+            refreshPeers()
+            refreshMe()
+        }
+    }
+
     private fun peerFrom(row: JSONObject): Peer {
         val seen = row.optString("lastHandshake")
         val online = try {
-            val stamp = java.time.Instant.parse(seen).toEpochMilli()
-            System.currentTimeMillis() - stamp < 180_000
+            System.currentTimeMillis() - java.time.Instant.parse(seen).toEpochMilli() < 180_000
         } catch (_: Exception) {
             false
         }
@@ -477,7 +740,50 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             bytes = row.optLong("transferRx") + row.optLong("transferTx"),
             online = online,
             blocked = row.optBoolean("blocked"),
+            displayName = row.optString("displayName"),
+            avatar = row.optString("avatar", "ghost"),
+            admin = row.optBoolean("admin"),
+            capGb = row.optDouble("capGb", 0.0).let { if (it.isNaN()) 0.0 else it },
+            monthBytes = row.optLong("monthBytes"),
+            capped = row.optBoolean("capped"),
+            you = row.optBoolean("you"),
         )
+    }
+
+    // ----- Updates -----
+
+    fun checkUpdate() {
+        _state.update { it.copy(update = UpdateState(checking = true)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val release = Updater.latest()
+                val newer = release != null && Updater.newer(release.version, BuildConfig.VERSION_NAME)
+                _state.update { it.copy(update = UpdateState(latest = if (newer) release else null, upToDate = !newer)) }
+            } catch (error: Exception) {
+                _state.update { it.copy(update = UpdateState(error = friendlyError(error, "Couldn't check for updates."))) }
+            }
+        }
+    }
+
+    fun downloadUpdate() {
+        val release = _state.value.update.latest ?: return
+        _state.update { it.copy(update = it.update.copy(progress = 0f, error = null)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val file = Updater.download(getApplication(), release) { p ->
+                    _state.update { it.copy(update = it.update.copy(progress = p)) }
+                }
+                _state.update { it.copy(update = it.update.copy(progress = 1f), installFile = file.absolutePath) }
+            } catch (error: Exception) {
+                _state.update { it.copy(update = it.update.copy(progress = null, error = friendlyError(error, "The download failed."))) }
+            }
+        }
+    }
+
+    fun installIntent(): Intent? {
+        val path = _state.value.installFile ?: return null
+        _state.update { it.copy(installFile = null) }
+        return Updater.installIntent(getApplication(), File(path))
     }
 
     // ----- Deep links (ghostvpn://) and notifications -----
@@ -497,37 +803,59 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun notifyStatus(up: Boolean) {
+    private fun channel(id: String, name: String, importance: Int): NotificationManager {
+        val manager = getApplication<Application>().getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(id, name, importance))
+        return manager
+    }
+
+    private fun openApp(): PendingIntent {
         val context = getApplication<Application>()
-        val manager = context.getSystemService(android.app.NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(android.app.NotificationChannel("ghostvpn", "GhostVPN", android.app.NotificationManager.IMPORTANCE_LOW))
-        }
+        return PendingIntent.getActivity(
+            context, 3, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private fun notifyStatus(up: Boolean) {
+        val manager = channel("ghostvpn", "GhostVPN", NotificationManager.IMPORTANCE_LOW)
         if (!up) {
             manager.cancel(7)
             return
         }
-        val notification = androidx.core.app.NotificationCompat.Builder(context, "ghostvpn")
-            .setSmallIcon(family.ghost.vpn.R.drawable.ic_stat_ghost)
+        val notification = NotificationCompat.Builder(getApplication(), "ghostvpn")
+            .setSmallIcon(R.drawable.ic_stat_ghost)
             .setContentTitle("GhostVPN")
             .setContentText("Connected · ${store.name}")
+            .setContentIntent(openApp())
             .setOngoing(true)
             .build()
-        manager.notify(7, notification)
+        try { manager.notify(7, notification) } catch (_: SecurityException) {}
+    }
+
+    private fun notifyDrop(back: Boolean, reason: String = "") {
+        if (!store.dropAlerts) return
+        val manager = channel("drops", "Connection drops", NotificationManager.IMPORTANCE_DEFAULT)
+        val notification = NotificationCompat.Builder(getApplication(), "drops")
+            .setSmallIcon(R.drawable.ic_stat_ghost)
+            .setContentTitle(if (back) "GhostVPN is back" else "GhostVPN dropped")
+            .setContentText(if (back) "Reconnected to London. You're hidden again." else "$reason Reconnecting…")
+            .setContentIntent(openApp())
+            .setAutoCancel(true)
+            .setTimeoutAfter(if (back) 15_000L else 0L)
+            .build()
+        try { manager.notify(9, notification) } catch (_: SecurityException) {}
     }
 
     private fun notifyAlert() {
-        val context = getApplication<Application>()
-        val manager = context.getSystemService(android.app.NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(android.app.NotificationChannel("alerts", "Data alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val notification = androidx.core.app.NotificationCompat.Builder(context, "alerts")
-            .setSmallIcon(family.ghost.vpn.R.drawable.ic_stat_ghost)
+        val manager = channel("alerts", "Data alerts", NotificationManager.IMPORTANCE_DEFAULT)
+        val notification = NotificationCompat.Builder(getApplication(), "alerts")
+            .setSmallIcon(R.drawable.ic_stat_ghost)
             .setContentTitle("Data alert")
             .setContentText("GhostVPN passed ${store.dataAlertGb} GB this month.")
+            .setContentIntent(openApp())
             .build()
-        manager.notify(8, notification)
+        try { manager.notify(8, notification) } catch (_: SecurityException) {}
     }
 
     private fun pushWidget() {
@@ -554,21 +882,42 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
             dataAlerts = store.dataAlerts,
             dataAlertGb = store.dataAlertGb,
             gamingMode = store.gamingMode,
+            dropAlerts = store.dropAlerts,
+            theme = store.theme,
+            appLock = store.appLock,
+            tourDone = store.tourDone,
+            excludedApps = store.excludedApps,
+            serverId = store.serverId,
+            servers = product.servers.map { ServerView(it) },
             monthBytes = store.monthBytes,
             adminUnlocked = store.adminToken.isNotBlank(),
         )
     }
 
+    /** ICMP ping to the server's tunnel address; falls back to a TCP connect to its DNS port. */
     private fun ping(host: String): Int? {
         if (host.isBlank()) return null
-        return try {
+        try {
             val process = ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "1", host).start()
             val finished = process.waitFor(2, TimeUnit.SECONDS)
-            if (!finished || process.exitValue() != 0) return null
-            val output = process.inputStream.bufferedReader().readText()
-            Regex("time[=<]([0-9.]+)").find(output)?.groupValues?.get(1)?.toFloat()?.toInt()
+            if (finished && process.exitValue() == 0) {
+                val output = process.inputStream.bufferedReader().readText()
+                Regex("time[=<]([0-9.]+)").find(output)?.groupValues?.get(1)?.toFloat()?.toInt()?.let { return it.coerceAtLeast(1) }
+            } else if (!finished) {
+                process.destroy()
+            }
         } catch (_: Exception) {
-            null
         }
+        return tcpRtt(host, 53)
+    }
+
+    private fun tcpRtt(host: String, port: Int): Int? = try {
+        Socket().use { socket ->
+            val start = System.nanoTime()
+            socket.connect(InetSocketAddress(host, port), 2500)
+            ((System.nanoTime() - start) / 1_000_000).toInt().coerceAtLeast(1)
+        }
+    } catch (_: Exception) {
+        null
     }
 }

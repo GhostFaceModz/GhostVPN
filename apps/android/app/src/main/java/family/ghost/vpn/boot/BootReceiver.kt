@@ -11,7 +11,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
         val store = ProfileStore(context)
-        val config = store.readConfig()
+        val config = store.effectiveConfig()
         if (!store.startOnBoot || config == null) return
         val pending = goAsync()
         thread(name = "ghostvpn-boot") {

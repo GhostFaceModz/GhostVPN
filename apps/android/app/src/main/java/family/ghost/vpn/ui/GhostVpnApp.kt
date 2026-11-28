@@ -4,8 +4,17 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.Manifest
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import family.ghost.vpn.data.Updater
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
@@ -27,6 +36,58 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var unlocked by rememberSaveable { mutableStateOf(false) }
+    var pendingApk by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // App lock: fingerprint/face or the phone's PIN before Settings and Admin, once per app session.
+    fun openTab(next: Tab) {
+        val guarded = next == Tab.Settings || next == Tab.Admin
+        if (!guarded || !state.appLock || unlocked) { tab = next; return }
+        val activity = context as? FragmentActivity
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (activity == null || BiometricManager.from(context).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(context, "Set a screen lock on this phone to use App lock.", Toast.LENGTH_LONG).show()
+            tab = next
+            return
+        }
+        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { unlocked = true; tab = next }
+        })
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder().setTitle("Unlock GhostVPN").setSubtitle("Settings and Admin are locked")
+                .setAllowedAuthenticators(authenticators).build(),
+        )
+    }
+
+    val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notifyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // One-tap updates: once the APK is downloaded, hand it to the system installer.
+    fun install(path: String) {
+        try { context.startActivity(Updater.installIntent(context, File(path))) } catch (_: Exception) {
+            Toast.makeText(context, "Couldn't open the installer.", Toast.LENGTH_LONG).show()
+        }
+    }
+    val unknownSources = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val path = pendingApk
+        pendingApk = null
+        if (path != null && context.packageManager.canRequestPackageInstalls()) install(path)
+        else if (path != null) Toast.makeText(context, "Allow GhostVPN to install updates, then tap Update again.", Toast.LENGTH_LONG).show()
+    }
+    LaunchedEffect(state.installFile) {
+        val path = state.installFile ?: return@LaunchedEffect
+        viewModel.installIntent()
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            pendingApk = path
+            unknownSources.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+        } else {
+            install(path)
+        }
+    }
 
     val vpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.connect()
@@ -83,14 +144,28 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
         setAdBlock = viewModel::setAdBlock,
         setStartOnBoot = viewModel::setStartOnBoot,
         setDataAlerts = viewModel::setDataAlerts,
+        setDataAlertGb = viewModel::setDataAlertGb,
         setGamingMode = viewModel::setGamingMode,
+        setDropAlerts = viewModel::setDropAlerts,
+        setAppLock = { on -> if (on) unlocked = true; viewModel.setAppLock(on) },
+        setTheme = viewModel::setTheme,
         unlockAdmin = viewModel::unlockAdmin,
         lockAdmin = viewModel::lockAdmin,
         refreshPeers = viewModel::refreshPeers,
         kick = viewModel::kick,
+        editPeer = viewModel::editPeer,
+        saveProfile = viewModel::saveProfile,
+        pingServers = viewModel::pingServers,
+        selectServer = viewModel::selectServer,
+        loadApps = viewModel::loadApps,
+        setExcluded = viewModel::setExcluded,
+        applySplitTunnel = viewModel::applySplitTunnel,
+        checkUpdate = viewModel::checkUpdate,
+        downloadUpdate = viewModel::downloadUpdate,
+        finishTour = viewModel::finishTour,
     )
 
-    GhostScaffold(state, tab, { tab = it }, actions)
+    GhostScaffold(state, tab, ::openTab, actions)
 
     val prompt = when {
         state.askKillSwitch -> "Android calls the kill switch Always-on VPN. Turn it on for GhostVPN, then turn on Block connections without VPN."

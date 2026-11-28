@@ -21,10 +21,11 @@ class GhostApp : Application() {
 
     fun bringSavedTunnelUp() {
         val store = ProfileStore(this)
-        val config = store.readConfig() ?: return
+        val config = store.effectiveConfig() ?: return
         thread(name = "ghostvpn-up") {
             try {
                 TunnelController.get(this).up(config)
+                store.wantOn = true
             } catch (_: Exception) {
                 // Always-on can fire before the user has granted the VPN consent.
             }

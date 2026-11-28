@@ -32,8 +32,8 @@ export function Orb({ on, busy, onClick, connectedUrl, disconnectedUrl }: Props)
         <svg key={`sweep-${burstKey}`} className="orb-sweep" viewBox="0 0 200 200">
           <defs>
             <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#8cf5d2" />
-              <stop offset="1" stopColor="#a78bfa" />
+              <stop offset="0" style={{ stopColor: "var(--mint)" }} />
+              <stop offset="1" style={{ stopColor: "var(--violet)" }} />
             </linearGradient>
           </defs>
           <circle cx="100" cy="100" r="96" />

@@ -19,7 +19,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import family.ghost.vpn.data.AppEntry
+import family.ghost.vpn.data.ServerEntry
+import family.ghost.vpn.ui.Ghost
 import family.ghost.vpn.ui.GhostActions
+import family.ghost.vpn.ui.GhostTheme
+import family.ghost.vpn.ui.ServerView
+import family.ghost.vpn.ui.Sheet
 import family.ghost.vpn.ui.GhostScaffold
 import family.ghost.vpn.ui.Peer
 import family.ghost.vpn.ui.Phase
@@ -35,15 +41,24 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/**
- * Renders the real Compose screens to PNG on a normal phone (412 x 915 dp).
- * Run: GHOSTVPN_SHOTS=/path/to/dir ./gradlew testDebugUnitTest --tests '*ScreenshotTest*'
- * Numbers come from the sample state below, not a live tunnel.
- */
+/** Normal phone width (412 x 915 dp). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
-class ScreenshotTest {
+class ScreenshotTest : ShotsBase("phone")
+
+/** Galaxy Z Fold5 unfolded (about 830 x 690 dp). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w830dp-h690dp-xhdpi")
+class FoldScreenshotTest : ShotsBase("fold")
+
+/**
+ * Renders the real Compose screens to PNG.
+ * Run: GHOSTVPN_SHOTS=/path/to/dir ./gradlew testDebugUnitTest --tests '*ScreenshotTest*'
+ * Numbers come from the sample state below, not a live tunnel.
+ */
+abstract class ShotsBase(private val width: String) {
     @get:Rule val compose = createComposeRule()
 
     private val out = System.getProperty("ghostvpn.shots").orEmpty()
@@ -73,17 +88,75 @@ class ScreenshotTest {
         speedUp = 21.6,
         speedPing = 18,
         adminUnlocked = true,
+        deviceAdmin = true,
+        myName = "Zane",
+        myAvatar = "reaper",
+        tourDone = true,
+        version = "1.5.0",
+        servers = listOf(ServerView(ServerEntry("london", "London", "United Kingdom", "server", 51820, "GB"), pingMs = 18)),
+        blockedSeries = listOf(12, 8, 5, 3, 2, 2, 4, 9, 22, 41, 38, 35, 44, 52, 47, 39, 42, 58, 66, 71, 63, 49, 31, 20),
+        usageDaily = (1..14).map { String.format("2026-11-%02d", it + 14) to listOf(0L, 220, 410, 180, 960, 1300, 640, 300, 0, 880, 1500, 1100, 720, 1340)[it - 1] * 1_000_000L },
+        usageMonthly = listOf("2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11").zip(listOf(0L, 0L, 0L, 2_100_000_000L, 9_800_000_000L, 11_400_000_000L)),
+        adsDaily = (1..14).map { String.format("2026-11-%02d", it + 14) to listOf(0L, 120, 310, 280, 460, 390, 520, 300, 0, 410, 610, 480, 390, 540)[it - 1] },
+        excludedApps = setOf("com.netflix.mediaclient"),
+        apps = listOf(
+            AppEntry("com.android.chrome", "Chrome"), AppEntry("com.netflix.mediaclient", "Netflix"), AppEntry("com.spotify.music", "Spotify"),
+            AppEntry("com.whatsapp", "WhatsApp"), AppEntry("com.google.android.youtube", "YouTube"), AppEntry("uk.co.bbc.iplayer", "BBC iPlayer"),
+            AppEntry("com.instagram.android", "Instagram"), AppEntry("com.discord", "Discord"),
+        ),
         peers = listOf(
-            Peer("2", "Zane", 1_420_000_000, online = true, blocked = false),
-            Peer("4", "Maya's phone", 312_000_000, online = true, blocked = false),
-            Peer("5", "Luis laptop", 128_000_000, online = true, blocked = false),
+            Peer("2", "SM-F946B", 1_420_000_000, online = true, blocked = false, displayName = "Zane", avatar = "reaper", admin = true, monthBytes = 1_420_000_000, you = true),
+            Peer("4", "Pixel 8", 312_000_000, online = true, blocked = false, displayName = "Maya", avatar = "cat", capGb = 25.0, monthBytes = 9_100_000_000),
+            Peer("5", "DESKTOP-MG0PI17", 128_000_000, online = false, blocked = false, displayName = "Zane PC", avatar = "bolt", admin = true, monthBytes = 3_300_000_000),
+            Peer("7", "Galaxy A54", 64_000_000, online = true, blocked = false, displayName = "Luis", avatar = "fox", capGb = 10.0, monthBytes = 10_200_000_000, capped = true),
         ),
     )
 
-    private fun shot(name: String, state: UiState, tab: Tab) {
+    private fun shot(name: String, state: UiState, tab: Tab, sheet: Sheet? = null, theme: GhostTheme = GhostTheme.Violet) {
         assumeTrue(out.isNotBlank())
-        compose.setContent { GhostScaffold(state, tab, {}, GhostActions(), reducedMotion = true) }
-        compose.onRoot().captureRoboImage(File(out, "$name.png").path)
+        Ghost.theme = theme
+        compose.setContent { GhostScaffold(state.copy(theme = theme.id), tab, {}, GhostActions(), reducedMotion = true, initialSheet = sheet) }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage(File(out, "$width-$name.png").path)
+        Ghost.theme = GhostTheme.Violet
+    }
+
+    @Test fun servers() = shot("android-servers", connected, Tab.Home, Sheet.Servers)
+
+    @Test fun splitTunnel() = shot("android-split-tunnel", connected, Tab.Settings, Sheet.Apps)
+
+    @Test fun profile() = shot("android-profile", connected, Tab.Settings, Sheet.Profile)
+
+    @Test fun peerEdit() = shot("android-peer-edit", connected, Tab.Admin, Sheet.EditPeer("4"))
+
+    @Test fun ember() = shot("android-home-ember", connected, Tab.Home, theme = GhostTheme.Ember)
+
+    @Test fun ice() = shot("android-home-ice", connected, Tab.Home, theme = GhostTheme.Ice)
+
+    @Test fun welcome() = shot("android-home-welcome", connected.copy(tourDone = false), Tab.Home)
+
+    @Test fun reconnecting() = shot("android-home-reconnecting", connected.copy(phase = Phase.Idle, reconnecting = true, ipHidden = null), Tab.Home)
+
+    /** The glass dock sliding between tabs, at 30 fps. */
+    @Test
+    fun navFrames() {
+        assumeTrue(out.isNotBlank())
+        var tab by mutableStateOf(Tab.Home)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { GhostScaffold(connected, tab, {}, GhostActions(), reducedMotion = false) }
+        val dir = File(out, "$width-frames-nav").apply { mkdirs() }
+        var frame = 0
+        fun capture(count: Int) {
+            repeat(count) {
+                compose.mainClock.advanceTimeBy(33)
+                compose.onRoot().captureRoboImage(File(dir, String.format("%03d.png", frame++)).path)
+            }
+        }
+        capture(6)
+        for (next in listOf(Tab.Stats, Tab.Invite, Tab.Admin, Tab.Settings, Tab.Home)) {
+            tab = next
+            capture(18)
+        }
     }
 
     @Test fun homeConnected() = shot("android-home-connected", connected, Tab.Home)
@@ -122,7 +195,7 @@ class ScreenshotTest {
                 )
             }
         }
-        compose.onRoot().captureRoboImage(File(out, "android-widget.png").path)
+        compose.onRoot().captureRoboImage(File(out, "$width-android-widget.png").path)
     }
 
     /** Frame sequences for the connect and disconnect animations, at 30 fps. */
@@ -133,8 +206,8 @@ class ScreenshotTest {
         var state by mutableStateOf(idle)
         compose.mainClock.autoAdvance = false
         compose.setContent { GhostScaffold(state, Tab.Home, {}, GhostActions(), reducedMotion = false) }
-        val connectDir = File(out, "frames-connect").apply { mkdirs() }
-        val disconnectDir = File(out, "frames-disconnect").apply { mkdirs() }
+        val connectDir = File(out, "$width-frames-connect").apply { mkdirs() }
+        val disconnectDir = File(out, "$width-frames-disconnect").apply { mkdirs() }
         var frame = 0
         fun capture(dir: File, count: Int) {
             repeat(count) {

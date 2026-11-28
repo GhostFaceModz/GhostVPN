@@ -6,6 +6,8 @@ export type TunnelStatus = {
   running: boolean;
   rx: number | null;
   tx: number | null;
+  /** Unix seconds of the latest WireGuard handshake, when known. */
+  handshake?: number | null;
 };
 
 export interface TunnelDriver {
@@ -130,14 +132,16 @@ export class WindowsTunnel implements TunnelDriver {
     let rx = 0;
     let tx = 0;
     let sawPeer = false;
+    let handshake = 0;
     for (const line of dump.stdout.split(/\r?\n/)) {
       const parts = line.trim().split("\t");
       if (parts.length < 8) continue;
       sawPeer = true;
+      handshake = Math.max(handshake, Number(parts[4]) || 0);
       rx += Number(parts[5]) || 0;
       tx += Number(parts[6]) || 0;
     }
-    return { running, rx: sawPeer ? rx : null, tx: sawPeer ? tx : null };
+    return { running, rx: sawPeer ? rx : null, tx: sawPeer ? tx : null, handshake: handshake || null };
   }
 
   async ping(host: string): Promise<number | null> {
@@ -206,7 +210,7 @@ export class MockTunnel implements TunnelDriver {
     if (!this.running) return { running: false, rx: 0, tx: 0 };
     const elapsed = (Date.now() - this.started) / 1000;
     this.bytes = Math.floor(elapsed * 120000);
-    return { running: true, rx: this.bytes, tx: Math.floor(this.bytes / 6) };
+    return { running: true, rx: this.bytes, tx: Math.floor(this.bytes / 6), handshake: Math.floor(Date.now() / 1000) - 5 };
   }
 
   async ping(host: string): Promise<number | null> {

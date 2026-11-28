@@ -38,7 +38,7 @@ fun redeemInvite(invite: InviteLink, deviceName: String): Pair<String, String> {
 private fun postPinned(host: String, port: Int, pin: String, path: String, payload: JSONObject): JSONObject =
     requestPinned(host, port, pin, "POST", path, payload, null)
 
-private fun pinnedClient(pin: String, timeoutSeconds: Long = 20): OkHttpClient {
+internal fun pinnedClient(pin: String, timeoutSeconds: Long = 20): OkHttpClient {
     val trust = object : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
 
@@ -71,9 +71,11 @@ fun requestPinned(
     path: String,
     payload: JSONObject?,
     token: String?,
+    headers: Map<String, String> = emptyMap(),
 ): JSONObject {
     val builder = Request.Builder().url("https://$host:$port$path")
     if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")
+    headers.forEach { (key, value) -> builder.header(key, value) }
     when (method) {
         "GET" -> builder.get()
         "DELETE" -> builder.delete()
@@ -123,6 +125,21 @@ fun speedTest(host: String, port: Int, pin: String): SpeedResult {
     }
     val upSeconds = (System.nanoTime() - upStart) / 1e9
     return SpeedResult(got * 8 / 1e6 / downSeconds, upBytes.size * 8 / 1e6 / upSeconds, ping)
+}
+
+/** Public IPv4 as the internet sees this phone, from two independent services. */
+fun publicIpAny(): String {
+    for (url in listOf("https://api.ipify.org", "https://ipv4.icanhazip.com")) {
+        try {
+            val client = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build()
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                val ip = response.body?.string().orEmpty().trim()
+                if (response.isSuccessful && ip.matches(Regex("[0-9.]{7,15}"))) return ip
+            }
+        } catch (_: Exception) {
+        }
+    }
+    return ""
 }
 
 /** Public IP as the internet sees this phone (normal TLS, not pinned). */

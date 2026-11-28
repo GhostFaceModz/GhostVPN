@@ -333,7 +333,12 @@ def render(args: argparse.Namespace) -> dict[str, str]:
         "ADGUARD_URL": f"http://wg-easy:{args.adguard_port}",
         "ADGUARD_USERNAME": args.ui_user,
         "ADGUARD_PASSWORD": adguard_password,
+        # Per-device names, avatars, admin flags and data caps.
+        "PROFILES_PATH": "/data/profiles.json",
     }
+    # Optional: the first enrolling device with one of these names becomes an admin, once.
+    if args.auto_admin_names:
+        api_env["AUTO_ADMIN_NAMES"] = args.auto_admin_names
     write_env(secrets_dir / "api.env", api_env)
 
     adguard_yaml = prefix / "adguard" / "conf" / "AdGuardHome.yaml"
@@ -380,6 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--wg-port", type=int, default=51820)
     parser.add_argument("--ui-port", type=int, default=51821)
     parser.add_argument("--api-port", type=int, default=8443)
+    parser.add_argument("--auto-admin-names", default=os.environ.get("AUTO_ADMIN_NAMES", ""), help="Comma-separated device names to auto-promote once")
     parser.add_argument("--adguard-port", type=int, default=3000)
     parser.add_argument("--server-name", default="GhostVPN London")
     parser.add_argument("--rotate", action="store_true")

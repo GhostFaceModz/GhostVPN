@@ -1,18 +1,29 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import QRCode from "qrcode";
 import appIconUrl from "../../../../assets/brand/app-icon-1024.png";
 import connectedUrl from "../../../../assets/brand/ghost-connected.png";
 import disconnectedUrl from "../../../../assets/brand/ghost-disconnected.png";
-import type { AppState, PeerRow, ServerStats } from "../shared/types";
+import type { AppState, PeerRow, ServerStats, ThemeId } from "../shared/types";
 import { formatBytes } from "../shared/wg";
 import { Orb } from "./Orb";
 import { previewFor, previewPeers, previewStats } from "./preview";
 
-type Screen = "home" | "invite" | "admin" | "settings";
+type Screen = "home" | "stats" | "invite" | "admin" | "settings";
+type Modal = { kind: "servers" } | { kind: "split" } | { kind: "profile" } | { kind: "peer"; id: string } | { kind: "lock"; then: Screen } | null;
 
 export const DOWNLOAD_LINK = "https://github.com/GhostFaceModz/GhostVPN/releases/latest";
+const ORDER: Screen[] = ["home", "stats", "invite", "admin", "settings"];
+const AVATARS: Array<[string, string]> = [
+  ["ghost", "👻"], ["reaper", "💀"], ["skull", "☠️"], ["bat", "🦇"], ["moon", "🌙"], ["flame", "🔥"],
+  ["bolt", "⚡"], ["star", "⭐"], ["crown", "👑"], ["gem", "💎"], ["cat", "🐱"], ["fox", "🦊"],
+];
+const THEMES: Array<{ id: ThemeId; label: string; a: string; b: string }> = [
+  { id: "violet", label: "Violet", a: "#8cf5d2", b: "#a78bfa" },
+  { id: "ember", label: "Ember", a: "#ffb25c", b: "#ff5d7a" },
+  { id: "ice", label: "Ice", a: "#8fe9ff", b: "#8ca8ff" },
+];
+const emoji = (id?: string): string => AVATARS.find(([key]) => key === id)?.[1] ?? "👻";
 
-type Leak = { ipHidden: boolean; dnsHidden: boolean; ip?: string } | null;
 type Speed = { downMbps: number; upMbps: number; pingMs: number } | null;
 
 export function App(): ReactElement {
@@ -20,28 +31,48 @@ export function App(): ReactElement {
   const preview = params.get("preview");
   const live = !preview && Boolean(window.ghost);
   const [state, setState] = useState<AppState>(() => previewFor(preview));
-  const [screen, setScreen] = useState<Screen>(() => screenFor(preview));
+  const [screen, setScreenRaw] = useState<Screen>(() => screenFor(preview));
+  const [dir, setDir] = useState<"up" | "down">("down");
+  const [modal, setModal] = useState<Modal>(() => modalFor(preview));
   const [stats, setStats] = useState<ServerStats | null>(preview ? previewStats : null);
   const [peers, setPeers] = useState<PeerRow[]>(preview ? previewPeers : []);
   const [adminError, setAdminError] = useState("");
-  const [leak, setLeak] = useState<Leak>(preview ? { ipHidden: true, dnsHidden: true } : null);
   const [speed, setSpeed] = useState<Speed>(preview ? { downMbps: 84.2, upMbps: 21.6, pingMs: 18 } : null);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
   const [, setNow] = useState(Date.now());
 
-  // Scripted connect / disconnect for the animation recordings.
+  function go(next: Screen, force = false): void {
+    if ((next === "settings" || next === "admin") && state.locked && !force) {
+      setModal({ kind: "lock", then: next });
+      return;
+    }
+    setDir(ORDER.indexOf(next) >= ORDER.indexOf(screen) ? "down" : "up");
+    setScreenRaw(next);
+  }
+
+  // Scripted recordings: connect / disconnect, and the rail sliding between pages.
   useEffect(() => {
     const anim = params.get("anim");
     if (!anim) return;
+    const scripted = window as unknown as { __steps?: number[]; __step?: (index: number) => void };
+    if (anim === "nav") {
+      const pages: Screen[] = ["home", "stats", "invite", "admin", "settings", "home"];
+      scripted.__steps = pages.map((_, i) => i * 650);
+      scripted.__step = (index: number) => {
+        setScreenRaw((current) => {
+          setDir(ORDER.indexOf(pages[index]) >= ORDER.indexOf(current) ? "down" : "up");
+          return pages[index];
+        });
+      };
+      return;
+    }
     const base = previewFor("home");
-    const off: AppState = { ...base, phase: "idle", connectedAt: null, downBps: 0, upBps: 0, history: [], pingMs: null };
+    const off: AppState = { ...base, phase: "idle", connectedAt: null, downBps: 0, upBps: 0, history: [], pingMs: null, leak: { checking: false, ipHidden: null, dnsHidden: null, ip: "" } };
     const steps: Array<[number, AppState]> =
       anim === "connect"
         ? [[0, off], [300, { ...off, phase: "connecting" }], [1400, base]]
         : [[0, base], [300, { ...base, phase: "disconnecting" }], [700, off]];
-    // The recorder drives the steps itself so every frame lands on an exact time.
-    const scripted = window as unknown as { __steps?: number[]; __step?: (index: number) => void };
     scripted.__steps = steps.map(([at]) => at);
     scripted.__step = (index: number) => setState(steps[index][1]);
     setState(steps[0][1]);
@@ -58,7 +89,6 @@ export function App(): ReactElement {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Server stats (devices online, ads blocked) every 20 seconds.
   useEffect(() => {
     if (!live || !state.serverReady) return;
     const load = (): void => {
@@ -70,17 +100,12 @@ export function App(): ReactElement {
   }, [live, state.serverReady]);
 
   useEffect(() => {
-    if (live && state.phase === "connected" && !leak) void runLeak();
-    if (state.phase !== "connected" && live) setLeak(null);
-  }, [live, state.phase]);
-
-  useEffect(() => {
     if (live && screen === "admin" && state.adminUnlocked) void loadPeers();
   }, [live, screen, state.adminUnlocked]);
 
   function flash(text: string): void {
     setToast(text);
-    window.setTimeout(() => setToast(""), 2200);
+    window.setTimeout(() => setToast(""), 2400);
   }
 
   async function command<T>(name: string, payload?: Record<string, unknown>): Promise<T | null> {
@@ -90,20 +115,21 @@ export function App(): ReactElement {
     return result as T;
   }
 
-  async function toggle(): Promise<void> {
-    if (!live) return;
-    if (state.phase === "connecting" || state.phase === "disconnecting") return;
-    setState(await (state.phase === "connected" ? window.ghost.disconnect() : window.ghost.connect()));
+  async function safe(name: string, payload?: Record<string, unknown>, ok?: string): Promise<boolean> {
+    try {
+      await command(name, payload);
+      if (ok) flash(ok);
+      return true;
+    } catch (error) {
+      flash(error instanceof Error ? cleanError(error.message) : "That didn't work.");
+      return false;
+    }
   }
 
-  async function runLeak(): Promise<void> {
-    setBusy("leak");
-    try {
-      setLeak(await command<Leak>("leak"));
-    } catch {
-      setLeak({ ipHidden: false, dnsHidden: false });
-    }
-    setBusy("");
+  async function toggle(): Promise<void> {
+    if (!live) return;
+    if (state.phase === "disconnecting" || (state.phase === "connecting" && !state.reconnecting)) return;
+    setState(await (state.phase === "connected" || state.reconnecting ? window.ghost.disconnect() : window.ghost.connect()));
   }
 
   async function runSpeed(): Promise<void> {
@@ -127,53 +153,28 @@ export function App(): ReactElement {
     }
   }
 
-  async function kick(id: string, block: boolean): Promise<void> {
-    try {
-      await command(block ? "block" : "kick", { id });
-      flash(block ? "Blocked. That device can't come back." : "Kicked. They can rejoin with the app.");
-    } catch (error) {
-      setAdminError(error instanceof Error ? cleanError(error.message) : "That didn't work.");
-    }
-    await loadPeers();
-  }
-
   async function copyLink(): Promise<void> {
     await navigator.clipboard.writeText(DOWNLOAD_LINK).catch(() => undefined);
     flash("Download link copied");
   }
 
-  const props: ScreenProps = { state, stats, leak, speed, busy, toggle, runLeak, runSpeed, command, copyLink, setScreen };
+  const props: ScreenProps = { state, stats, speed, busy, toggle, runSpeed, command, safe, copyLink, go, setModal, peers, adminError, loadPeers, flash };
 
   return (
-    <div className="gv">
+    <div className="gv" data-theme={state.theme}>
       <div className="aurora" aria-hidden />
-      <nav className="rail" aria-label="GhostVPN">
-        <img className="logo" src={appIconUrl} alt="GhostVPN" />
-        <RailButton label="Home" active={screen === "home"} onClick={() => setScreen("home")}>
-          <IconShield />
-        </RailButton>
-        <RailButton label="Invite friends" active={screen === "invite"} onClick={() => setScreen("invite")}>
-          <IconPlus />
-        </RailButton>
-        <RailButton label="Admin" active={screen === "admin"} onClick={() => setScreen("admin")}>
-          <IconCrown />
-        </RailButton>
-        <div className="grow" />
-        <RailButton label="Settings" active={screen === "settings"} onClick={() => setScreen("settings")}>
-          <IconGear />
-        </RailButton>
-      </nav>
+      <GlassRail screen={screen} go={go} showAdmin={state.adminUnlocked || !live} />
       <main className="panel">
-        <div key={screen} className="screen-in">
+        <div key={screen} className={`screen-in ${dir}`}>
           {screen === "home" ? <Home {...props} /> : null}
+          {screen === "stats" ? <Stats {...props} /> : null}
           {screen === "invite" ? <Invite {...props} /> : null}
-          {screen === "admin" ? (
-            <Admin {...props} peers={peers} error={adminError} reload={loadPeers} kick={kick} />
-          ) : null}
+          {screen === "admin" ? <Admin {...props} /> : null}
           {screen === "settings" ? <Settings {...props} /> : null}
         </div>
       </main>
-      {toast || state.message ? <div className="toast">{toast || state.message}</div> : null}
+      {modal ? <ModalHost modal={modal} close={() => setModal(null)} props={props} /> : null}
+      {toast || state.message ? <div className="toast" role="status">{toast || state.message}</div> : null}
     </div>
   );
 }
@@ -181,24 +182,76 @@ export function App(): ReactElement {
 type ScreenProps = {
   state: AppState;
   stats: ServerStats | null;
-  leak: Leak;
   speed: Speed;
   busy: string;
   toggle: () => Promise<void>;
-  runLeak: () => Promise<void>;
   runSpeed: () => Promise<void>;
   command: <T>(name: string, payload?: Record<string, unknown>) => Promise<T | null>;
+  safe: (name: string, payload?: Record<string, unknown>, ok?: string) => Promise<boolean>;
   copyLink: () => Promise<void>;
-  setScreen: (screen: Screen) => void;
+  go: (screen: Screen, force?: boolean) => void;
+  setModal: (modal: Modal) => void;
+  peers: PeerRow[];
+  adminError: string;
+  loadPeers: () => Promise<void>;
+  flash: (text: string) => void;
 };
 
-function Home({ state, stats, leak, busy, toggle, runLeak, runSpeed, speed, command, setScreen }: ScreenProps): ReactElement {
+// ------------------------------------------------------------------ glass rail
+
+/** GhostFlix-style glass dock, upright: a gradient pill slides to the active page on a springy curve. */
+function GlassRail({ screen, go, showAdmin }: { screen: Screen; go: (s: Screen) => void; showAdmin: boolean }): ReactElement {
+  const items: Array<[Screen, string, () => ReactElement]> = [
+    ["home", "Home", IconShield],
+    ["stats", "Stats", IconBars],
+    ["invite", "Invite", IconPlus],
+    ...(showAdmin ? ([["admin", "Admin", IconCrown]] as Array<[Screen, string, () => ReactElement]>) : []),
+    ["settings", "Settings", IconGear],
+  ];
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [box, setBox] = useState<{ y: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = refs.current[screen];
+    if (el) setBox({ y: el.offsetTop, h: el.offsetHeight });
+  }, [screen, showAdmin]);
+  return (
+    <nav className="rail" aria-label="GhostVPN">
+      <img className="logo" src={appIconUrl} alt="GhostVPN" />
+      <div className="dock">
+        {box ? <span className="dock-pill" style={{ transform: `translateY(${box.y}px)`, height: box.h }} aria-hidden /> : null}
+        {items.map(([key, label, Icon]) => (
+          <button
+            key={key}
+            ref={(el) => { refs.current[key] = el; }}
+            type="button"
+            className={screen === key ? "dock-btn active" : "dock-btn"}
+            aria-label={label}
+            aria-current={screen === key ? "page" : undefined}
+            onClick={() => go(key)}
+            title={label}
+          >
+            <span className="dock-icon"><Icon /></span>
+            <span className="dock-label">{label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="grow" />
+    </nav>
+  );
+}
+
+// ------------------------------------------------------------------ home
+
+function Home({ state, stats, busy, toggle, runSpeed, speed, command, go, setModal }: ScreenProps): ReactElement {
   const on = state.phase === "connected";
   const working = state.phase === "connecting" || state.phase === "disconnecting";
-  const title = on ? "You're in" : state.phase === "connecting" ? "Connecting" : state.phase === "disconnecting" ? "Going quiet" : state.phase === "error" ? "Not connected" : "Standing by";
-  const subtitle = on
-    ? state.connectOnLaunch ? "Connected automatically" : "Connected"
-    : state.phase === "connecting" ? "Opening the tunnel to London" : state.phase === "error" ? "Tap the reaper to try again" : "Tap the reaper to connect";
+  const title = state.reconnecting ? "Reconnecting" : on ? "You're in" : state.phase === "connecting" ? "Connecting" : state.phase === "disconnecting" ? "Going quiet" : state.phase === "error" ? "Not connected" : "Standing by";
+  const subtitle = state.reconnecting
+    ? "The connection dropped. Bringing it back…"
+    : on ? (state.connectOnLaunch ? "Connected automatically" : "Connected")
+    : state.phase === "connecting" ? "Opening the tunnel to London" : state.phase === "error" ? "Click the reaper to try again" : "Click the reaper to connect";
+  const quality = qualityOf(on ? state.pingMs : null, state.reconnecting);
+  const ip = !on ? "IP Visible" : state.leak.ipHidden === false ? "IP Visible" : state.leak.ipHidden === null ? "Checking IP…" : "IP Hidden";
   return (
     <div className="home">
       <section className="left">
@@ -206,8 +259,8 @@ function Home({ state, stats, leak, busy, toggle, runLeak, runSpeed, speed, comm
         <h1 className="title">{title}</h1>
         <p className="subtitle">{subtitle}</p>
         <Orb on={on} busy={working} onClick={() => void toggle()} connectedUrl={connectedUrl} disconnectedUrl={disconnectedUrl} />
-        <button className="link-button" type="button" onClick={() => void toggle()} disabled={working}>
-          {on ? "Disconnect" : working ? "Please wait" : "Connect"}
+        <button className="link-button" type="button" onClick={() => void toggle()} disabled={working && !state.reconnecting}>
+          {on || state.reconnecting ? "Disconnect" : working ? "Please wait" : "Connect"}
         </button>
         <div className="glass speed-card">
           <div className="row-between">
@@ -220,31 +273,41 @@ function Home({ state, stats, leak, busy, toggle, runLeak, runSpeed, speed, comm
         </div>
       </section>
       <section className="right">
-        <div className="glass location">
+        {on && !state.tourDone ? (
+          <div className="glass tour">
+            <strong>Welcome to GhostVPN</strong>
+            <span>You're hidden behind London. Pick a reaper colour in Settings, set a PIN lock, and invite friends from Invite. GhostVPN reconnects by itself if the line drops.</span>
+            <button className="primary small-btn" type="button" onClick={() => void command("tour")}>Got it</button>
+          </div>
+        ) : null}
+        <button className="glass location" type="button" onClick={() => setModal({ kind: "servers" })} aria-label="Choose location">
           <UkFlag />
           <div>
             <strong>{state.location}</strong>
-            <span>{on && state.pingMs !== null ? `${state.pingMs} ms` : "—"}</span>
-            <em className={on ? "badge on" : "badge"}>{on ? "Connected" : state.phase === "connecting" ? "Connecting" : "Off"}</em>
+            <span>{on ? `${quality.label} connection` : "Click to see locations"}</span>
           </div>
-        </div>
-        <div className={on ? "ip-pill on" : "ip-pill"}>{on ? "IP Hidden" : "IP Visible"}</div>
+          <span className="loc-right">
+            {on ? <QualityBars bars={quality.bars} /> : null}
+            <b>{on && state.pingMs !== null ? `${state.pingMs} ms` : "—"}</b>
+          </span>
+        </button>
+        <div className={on && state.leak.ipHidden !== false ? "ip-pill on" : "ip-pill"}>{ip}</div>
         <div className="two">
           <CheckTile title="Kill switch" on={state.killSwitch} onClick={() => void window.ghost?.setKillSwitch(!state.killSwitch)} />
           <CheckTile title="Ghost Mode" on={state.ghostMode} onClick={() => void command("ghost", { enabled: !state.ghostMode })} />
         </div>
         <div className="glass leak">
           <div>
-            <button className="card-title plain" type="button" onClick={() => void runLeak()} disabled={!on || busy === "leak"}>
-              {busy === "leak" ? "Checking…" : "Leak check"}
+            <button className="card-title plain" type="button" onClick={() => void command("leak")} disabled={!on || state.leak.checking}>
+              {state.leak.checking ? "Checking…" : "Leak check"}
             </button>
-            <Check ok={Boolean(on && leak?.ipHidden)} label="IP hidden" />
-            <Check ok={Boolean(on && leak?.dnsHidden)} label="DNS hidden" />
+            <Check ok={on ? state.leak.ipHidden : null} label="IP hidden" />
+            <Check ok={on ? state.leak.dnsHidden : null} label="DNS hidden" />
           </div>
           <div className="leak-right">
             <span>{stats?.blocked != null ? `${stats.blocked.toLocaleString("en-GB")} ads & trackers` : "— ads & trackers"}</span>
             <span>{stats?.queries != null ? `${stats.queries.toLocaleString("en-GB")} lookups` : ""}</span>
-            <button className="mini" type="button" onClick={() => setScreen("invite")}>Invite friends</button>
+            <button className="mini" type="button" onClick={() => go("invite")}>Invite friends</button>
           </div>
         </div>
         <div className="two">
@@ -258,7 +321,63 @@ function Home({ state, stats, leak, busy, toggle, runLeak, runSpeed, speed, comm
   );
 }
 
-function Invite({ stats, copyLink }: ScreenProps): ReactElement {
+// ------------------------------------------------------------------ stats
+
+function Stats({ state, stats, speed, busy, runSpeed }: ScreenProps): ReactElement {
+  const [monthly, setMonthly] = useState(false);
+  const on = state.phase === "connected";
+  const series = monthly ? state.usageMonthly : state.usageDaily;
+  const total = series.reduce((sum, [, v]) => sum + v, 0);
+  const blocked24 = (stats?.blockedSeries ?? []).reduce((a, b) => a + b, 0);
+  return (
+    <div className="page wide">
+      <h1 className="page-title">Usage</h1>
+      <p className="page-sub">This session and your history</p>
+      <div className="stats-grid">
+        <div className="glass gblock">
+          <div className="row-between"><span className="card-title">This session</span><span className="muted">{session(state)}</span></div>
+          <div className="big">{on ? formatBytes((state.rxBytes ?? 0) + (state.txBytes ?? 0)) : "—"}</div>
+          <Waves values={on ? state.history : []} />
+        </div>
+        <div className="tiles4">
+          <Tile label="DOWN" value={formatBytes(on ? state.rxBytes : null)} />
+          <Tile label="UP" value={formatBytes(on ? state.txBytes : null)} />
+          <Tile label="PING" value={on && state.pingMs !== null ? `${state.pingMs} ms` : "—"} />
+          <Tile label="THIS MONTH" value={formatBytes(state.monthBytes)} />
+        </div>
+        <div className="glass gblock">
+          <div className="row-between">
+            <span className="card-title">Data on this PC</span>
+            <div className="seg" role="tablist">
+              <button type="button" className={!monthly ? "on" : ""} onClick={() => setMonthly(false)}>Daily</button>
+              <button type="button" className={monthly ? "on" : ""} onClick={() => setMonthly(true)}>Monthly</button>
+            </div>
+          </div>
+          <span className="muted small">{formatBytes(total)} {monthly ? "in 6 months" : "in 14 days"}</span>
+          <Bars values={series.map(([, v]) => v)} labels={series.map(([k]) => (monthly ? monthName(k) : k.slice(-2)))} every={monthly ? 1 : 2} />
+        </div>
+        <div className="glass gblock">
+          <div className="row-between"><span className="card-title">Ads & trackers blocked</span><span className="muted small">whole server</span></div>
+          <span className="muted small">Last 24 hours: {blocked24.toLocaleString("en-GB")} · all time {stats?.blocked?.toLocaleString("en-GB") ?? "—"}</span>
+          <Bars values={stats?.blockedSeries ?? []} labels={(stats?.blockedSeries ?? []).map((_, i) => `${i - 23}h`)} every={6} />
+        </div>
+        <div className="glass gblock span2">
+          <div className="row-between">
+            <span className="card-title">Speed test</span>
+            <button className="mini" type="button" onClick={() => void runSpeed()} disabled={!on || busy === "speed"}>{busy === "speed" ? "Testing…" : on ? "Run" : "Connect first"}</button>
+          </div>
+          <div className="speed-result">
+            {speed ? speed.downMbps.toFixed(1) : "—"} <small>Mbps down</small> {speed ? speed.upMbps.toFixed(1) : "—"} <small>Mbps up</small> {speed ? speed.pingMs : "—"} <small>ms</small>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ invite
+
+function Invite({ stats, copyLink, state, go }: ScreenProps): ReactElement {
   const [qr, setQr] = useState("");
   useEffect(() => {
     void QRCode.toDataURL(DOWNLOAD_LINK, { margin: 1, width: 420, color: { dark: "#0b0d16", light: "#ffffff" } }).then(setQr);
@@ -275,148 +394,356 @@ function Invite({ stats, copyLink }: ScreenProps): ReactElement {
             <button className="primary" type="button" onClick={() => void copyLink()}>Copy link</button>
             <button className="ghost-btn" type="button" onClick={() => void window.open(DOWNLOAD_LINK)}>Open page</button>
           </div>
-          <p className="muted">
-            They scan it or open the link, install GhostVPN and open it. It joins London and connects by itself. Nothing else to set up.
-          </p>
+          <p className="muted">They scan it or open the link, install GhostVPN and open it. It joins London and connects by itself. Nothing else to set up.</p>
           <p className="online-dot">{stats?.online != null ? `${stats.online} ${stats.online === 1 ? "device" : "devices"} online now` : "Friends online: —"}</p>
+          <button className="mini" type="button" onClick={() => go("admin")}>{state.adminUnlocked ? "Manage friends" : "Admin"}</button>
         </div>
       </div>
     </div>
   );
 }
 
-function Admin({
-  state,
-  stats,
-  copyLink,
-  command,
-  setScreen,
-  peers,
-  error,
-  reload,
-  kick,
-}: ScreenProps & { peers: PeerRow[]; error: string; reload: () => Promise<void>; kick: (id: string, block: boolean) => Promise<void> }): ReactElement {
+// ------------------------------------------------------------------ admin
+
+function Admin({ state, stats, copyLink, command, peers, adminError, loadPeers, setModal, safe }: ScreenProps): ReactElement {
   const [token, setToken] = useState("");
   const online = peers.filter(isOnline).length || stats?.online || 0;
   const total = peers.reduce((sum, peer) => sum + (peer.transferRx ?? 0) + (peer.transferTx ?? 0), 0) || stats?.transferBytes || 0;
-  const alertBytes = state.dataAlertGb * 1_000_000_000;
   if (!state.adminUnlocked) {
     return (
       <div className="page">
         <h1 className="page-title">Admin</h1>
         <p className="page-sub">Your private network</p>
         <div className="glass unlock">
-          <p>Paste the admin token from your server's credentials file. It stays on this PC.</p>
-          <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Admin token" />
-          <button className="primary" type="button" disabled={token.trim().length < 8} onClick={() => void command("admin", { token: token.trim() })}>
-            Unlock
-          </button>
+          <p>Your own devices unlock this automatically once an admin promotes them. Otherwise paste the admin token from the server's credentials file. It stays on this PC.</p>
+          <input type="password" placeholder="Admin token" value={token} onChange={(event) => setToken(event.target.value)} aria-label="Admin token" />
+          <button className="primary" type="button" disabled={token.trim().length < 8} onClick={() => void command("admin", { token: token.trim() })}>Unlock</button>
         </div>
       </div>
     );
   }
   return (
-    <div className="page">
+    <div className="page wide">
       <h1 className="page-title">Admin</h1>
       <p className="page-sub">Your private network</p>
       <div className="three">
         <div className="glass stat-pill"><b>{online}</b> online</div>
         <div className="glass stat-pill"><b>{formatBytes(total)}</b> total</div>
-        <div className="glass stat-pill"><b>London</b></div>
+        <div className="glass stat-pill">London</div>
       </div>
+      {state.deviceAdmin ? <div className="glass note">🔒 Unlocked by this PC's device key. No token needed.</div> : null}
       <div className="glass peers">
-        {peers.length === 0 ? <p className="muted pad">{error || "No devices yet."}</p> : null}
-        {peers.map((peer) => (
-          <div className="peer" key={peer.clientId}>
-            <IconUser />
-            <span className="peer-name">{peer.name}</span>
-            <span className="peer-role">{peer.name === state.networkName || /zane/i.test(peer.name) ? "You" : "Friend"}</span>
-            <span className="peer-data">{formatBytes((peer.transferRx ?? 0) + (peer.transferTx ?? 0))}</span>
-            <span className={peer.blocked ? "peer-status blocked" : isOnline(peer) ? "peer-status on" : "peer-status"}>
-              {peer.blocked ? "Blocked" : isOnline(peer) ? "Connected" : "Offline"}
-            </span>
-            <span className="peer-actions">
-              {!peer.blocked ? (
-                <>
-                  <button className="mini" type="button" onClick={() => void kick(peer.clientId, false)}>Kick</button>
-                  <button className="mini" type="button" onClick={() => void kick(peer.clientId, true)}>Block</button>
-                </>
-              ) : null}
-            </span>
-          </div>
-        ))}
-        {error && peers.length > 0 ? <p className="error pad">{error}</p> : null}
+        {peers.length === 0 ? <p className="pad muted">{adminError || "Loading…"}</p> : null}
+        {peers.map((peer) => {
+          const live = isOnline(peer);
+          const role = peer.you ? "You" : peer.admin ? "Admin" : "Friend";
+          const status = peer.capped ? "Capped" : peer.blocked ? "Blocked" : live ? "Connected" : "Offline";
+          const used = peer.monthBytes ?? 0;
+          return (
+            <div className="peer" key={peer.clientId}>
+              <span className={live ? "avatar on" : "avatar"}>{emoji(peer.avatar)}</span>
+              <span className="peer-main">
+                <span className="peer-name">{peer.displayName || peer.name}{peer.admin ? <i className="crown"> 👑</i> : null}</span>
+                <small>{role} · {peer.name} · {formatBytes(used)} this month</small>
+                {peer.capGb ? (
+                  <span className="bar thin"><i style={{ width: `${Math.min(100, (used / (peer.capGb * 1e9)) * 100)}%` }} className={peer.capped ? "warn" : ""} /></span>
+                ) : null}
+              </span>
+              <span className={peer.capped || peer.blocked ? "peer-status blocked" : live ? "peer-status on" : "peer-status"}>{status}{peer.capGb ? ` · cap ${peer.capGb} GB` : ""}</span>
+              <span className="peer-actions">
+                <button className="mini" type="button" onClick={() => setModal({ kind: "peer", id: peer.clientId })}>Edit</button>
+                {!peer.you ? <button className="mini" type="button" onClick={() => void safe("kick", { id: peer.clientId }, "Kicked. They can rejoin with the app.").then(loadPeers)}>Kick</button> : null}
+                {!peer.you ? <button className="mini" type="button" onClick={() => void safe("block", { id: peer.clientId }, "Blocked.").then(loadPeers)}>Block</button> : null}
+              </span>
+            </div>
+          );
+        })}
       </div>
+      {adminError && peers.length ? <p className="error">{adminError}</p> : null}
       <div className="admin-bottom">
         <div className="glass buttons-card">
-          <button className="primary" type="button" onClick={() => setScreen("invite")}>Invite friends</button>
-          <button className="ghost-btn" type="button" onClick={() => void copyLink()}>Copy link</button>
-          <button className="ghost-btn" type="button" onClick={() => void reload()}>Refresh</button>
+          <button className="primary" type="button" onClick={() => void copyLink()}>Invite friends</button>
+          <button className="ghost-btn" type="button" onClick={() => void loadPeers()}>Refresh</button>
         </div>
-        <div className="glass alerts">
-          <span className="card-title">Data alerts</span>
-          <div className="bar"><i style={{ width: `${Math.min(100, (state.monthBytes / Math.max(1, alertBytes)) * 100)}%` }} /></div>
-          <span className="muted small">{formatBytes(state.monthBytes)} of {state.dataAlertGb} GB used this month</span>
-        </div>
+        <div className="glass alerts"><span className="muted small">Edit a device to rename it, pick an avatar, set a monthly data cap or make it an admin (it then unlocks this page by itself).</span></div>
       </div>
-      <button className="text-button" type="button" onClick={() => void command("admin", { token: "" })}>Lock admin</button>
+      {!state.deviceAdmin ? <button className="text-button" type="button" onClick={() => void command("admin", { token: "" })}>Lock admin</button> : null}
     </div>
   );
 }
 
-function Settings({ state, command, speed, busy, runSpeed }: ScreenProps): ReactElement {
+// ------------------------------------------------------------------ settings
+
+function Settings({ state, command, safe, setModal }: ScreenProps): ReactElement {
   const [network, setNetwork] = useState("");
+  const [pin, setPin] = useState("");
+  const u = state.update;
   return (
-    <div className="page settings">
+    <div className="page wide">
       <h1 className="page-title">Settings</h1>
       <p className="page-sub">Protection that starts itself</p>
       <div className="settings-grid">
         <div>
-          <Toggle title="Auto-connect" body="Connect as soon as GhostVPN opens." on={state.connectOnLaunch} onChange={(v) => void command("launch", { enabled: v })} />
-          <Toggle title="Kill switch" body="Block all traffic if the tunnel drops (Windows Firewall)." on={state.killSwitch} onChange={(v) => void window.ghost?.setKillSwitch(v)} />
-          <Toggle title="Ghost Mode" body="Ad blocking, leak check and kill switch together." on={state.ghostMode} onChange={(v) => void command("ghost", { enabled: v })} />
-          <Toggle title="Block ads and trackers" body="London's AdGuard filters DNS for you." on={state.adBlock} onChange={(v) => void command("adblock", { enabled: v })} />
-          <Toggle title="Start with Windows" body="Bring the tunnel up when you sign in." on={state.startOnBoot} onChange={(v) => void window.ghost?.setStartOnBoot(v)} />
-          <Toggle title="Gaming mode" body="Smaller packets (MTU 1280) for steadier game ping." on={state.gamingMode} onChange={(v) => void command("gaming", { enabled: v })} />
-        </div>
-        <div>
-          <div className="glass block">
-            <span className="card-title">Smart Wi-Fi</span>
-            <p className="muted small">GhostVPN auto-connects everywhere except trusted networks.</p>
-            {state.trustedNetworks.map((name) => (
-              <div className="trusted" key={name}>
-                <span>{name}</span>
-                <button className="mini" type="button" onClick={() => void command("untrust", { name })}>Remove</button>
-              </div>
-            ))}
-            <div className="trusted">
-              <input value={network} onChange={(event) => setNetwork(event.target.value)} placeholder={state.networkName || "Wi-Fi name"} />
-              <button className="mini" type="button" onClick={() => { void command("trust", { name: network }); setNetwork(""); }}>Trust</button>
-            </div>
-          </div>
-          <div className="glass block">
-            <span className="card-title">Data alerts</span>
-            <div className="chips">
-              {[0, 10, 50, 100].map((gb) => (
-                <button key={gb} className={state.dataAlertGb === gb ? "chip on" : "chip"} type="button" onClick={() => void command("alert", { gb })}>
-                  {gb === 0 ? "Off" : `${gb} GB`}
+          <button className="glass nav-row" type="button" onClick={() => setModal({ kind: "profile" })}>
+            <span className="avatar">{emoji(state.me?.avatar)}</span>
+            <strong>Your profile</strong>
+            <span className="muted">{state.me?.displayName || state.me?.name || "Set a name"} ›</span>
+          </button>
+          <button className="glass nav-row" type="button" onClick={() => setModal({ kind: "servers" })}>
+            <UkFlag small />
+            <strong>Location</strong>
+            <span className="muted">London · {state.servers[0]?.pingMs != null ? `${state.servers[0].pingMs} ms` : "—"} ›</span>
+          </button>
+          <div className="glass gblock">
+            <strong>Reaper colour</strong>
+            <div className="themes">
+              {THEMES.map((theme) => (
+                <button key={theme.id} type="button" className={state.theme === theme.id ? "theme on" : "theme"} onClick={() => void command("theme", { theme: theme.id })} aria-pressed={state.theme === theme.id}>
+                  <i style={{ background: `linear-gradient(135deg, ${theme.a}, ${theme.b})` }} />
+                  {theme.label}
                 </button>
               ))}
             </div>
           </div>
-          <div className="glass block">
-            <div className="row-between">
-              <span className="card-title">Speed test</span>
-              <button className="mini" type="button" disabled={state.phase !== "connected" || busy === "speed"} onClick={() => void runSpeed()}>
-                {busy === "speed" ? "Testing…" : "Run"}
-              </button>
-            </div>
-            <p className="speed-result">
-              {speed ? <>{speed.downMbps.toFixed(1)} <small>Mbps down</small> {speed.upMbps.toFixed(1)} <small>Mbps up</small> {speed.pingMs} <small>ms</small></> : <small>Through the tunnel to London</small>}
-            </p>
-          </div>
-          <p className="muted small about">GhostVPN {state.version} · WireGuard built in · {state.wireguardInstalled ? "tunnel service ready" : "tunnel service missing"}</p>
+          <Toggle title="Connect when GhostVPN opens" body="Auto-connect on launch." on={state.connectOnLaunch} onChange={(value) => void command("launch", { enabled: value })} />
+          <Toggle title="Start with Windows" body="Open GhostVPN when you sign in." on={state.startOnBoot} onChange={(value) => void window.ghost?.setStartOnBoot(value)} />
+          <Toggle title="Reconnect alerts" body="Notify me when the tunnel drops and when it's back." on={state.dropAlerts} onChange={(value) => void command("dropAlerts", { enabled: value })} />
+          <Toggle title="Gaming mode" body="Smaller packets for steadier game ping." on={state.gamingMode} onChange={(value) => void command("gaming", { enabled: value })} />
+          <button className="glass nav-row" type="button" onClick={() => setModal({ kind: "split" })}>
+            <strong>Split tunnelling</strong>
+            <span className="muted">{state.splitExcludes.length ? `${state.splitExcludes.length} bypass the VPN` : "Everything protected"} ›</span>
+          </button>
         </div>
+        <div>
+          <Toggle title="Kill switch" body="Block internet if the tunnel drops." on={state.killSwitch} onChange={(value) => void window.ghost?.setKillSwitch(value)} />
+          <Toggle title="Ghost Mode" body="Ad blocking and kill switch together." on={state.ghostMode} onChange={(value) => void command("ghost", { enabled: value })} />
+          <Toggle title="Block ads and trackers" body="Filter at the London server's DNS." on={state.adBlock} onChange={(value) => void command("adblock", { enabled: value })} />
+          <div className="glass gblock">
+            <strong>App lock</strong>
+            <small className="muted">{state.lockEnabled ? `PIN${state.helloAvailable ? " or Windows Hello" : ""} needed for Settings and Admin.` : "Ask for a PIN before Settings and Admin."}</small>
+            {state.lockEnabled ? (
+              <div className="trusted">
+                <button className="mini" type="button" onClick={() => void safe("relock", {}, "Locked")}>Lock now</button>
+                <button className="mini" type="button" onClick={() => void safe("lockClear", {}, "App lock off")}>Turn off</button>
+              </div>
+            ) : (
+              <div className="trusted">
+                <input inputMode="numeric" maxLength={8} placeholder="New PIN (4–8 digits)" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))} aria-label="New PIN" />
+                <button className="mini" type="button" disabled={pin.length < 4} onClick={() => void safe("lockSet", { pin }, "App lock on").then(() => setPin(""))}>Set PIN</button>
+              </div>
+            )}
+          </div>
+          <div className="glass gblock">
+            <strong>Trusted networks</strong>
+            <small className="muted">Stay off on these Wi-Fi networks.</small>
+            {state.trustedNetworks.map((item) => (
+              <div className="trusted" key={item}><span>{item}</span><button className="mini" type="button" onClick={() => void command("untrust", { name: item })}>Remove</button></div>
+            ))}
+            <div className="trusted">
+              <input placeholder={state.networkName || "Network name"} value={network} onChange={(event) => setNetwork(event.target.value)} aria-label="Network name" />
+              <button className="mini" type="button" onClick={() => void command("trust", { name: network }).then(() => setNetwork(""))}>Add</button>
+            </div>
+          </div>
+          <div className="glass gblock">
+            <strong>Data alert</strong>
+            <div className="chips">
+              {[10, 25, 50, 100].map((gb) => (
+                <button key={gb} type="button" className={state.dataAlertGb === gb ? "chip on" : "chip"} onClick={() => void command("alert", { gb })}>{gb} GB</button>
+              ))}
+            </div>
+          </div>
+          <div className="glass gblock">
+            <div className="row-between">
+              <span>
+                <strong>Updates</strong><br />
+                <small className="muted">
+                  {u.checking ? "Checking GitHub…" : u.progress !== null ? (u.progress >= 1 ? "Starting the installer…" : `Downloading ${Math.round(u.progress * 100)}%`) : u.latest ? `Version ${u.latest} is ready` : u.error ? u.error : u.upToDate ? `You're on the latest (${state.version})` : `Version ${state.version}`}
+                </small>
+              </span>
+              {u.latest && u.progress === null ? (
+                <button className="primary small-btn" type="button" onClick={() => void command("updateInstall")}>Update</button>
+              ) : (
+                <button className="mini" type="button" disabled={u.checking || u.progress !== null} onClick={() => void command("updateCheck")}>Check</button>
+              )}
+            </div>
+            {u.progress !== null ? <span className="bar"><i style={{ width: `${u.progress * 100}%` }} /></span> : null}
+          </div>
+          <p className="muted small about">GhostVPN {state.version} · {state.phase === "connected" && state.leak.ipHidden !== false ? "IP Hidden" : "IP Visible"}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ modals
+
+function ModalHost({ modal, close, props }: { modal: NonNullable<Modal>; close: () => void; props: ScreenProps }): ReactElement {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [close]);
+  return (
+    <div className="scrim" onClick={close}>
+      <div className="glass sheet" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+        {modal.kind === "servers" ? <Servers {...props} close={close} /> : null}
+        {modal.kind === "split" ? <Split {...props} close={close} /> : null}
+        {modal.kind === "profile" ? <Profile {...props} close={close} /> : null}
+        {modal.kind === "peer" ? <PeerEdit {...props} id={modal.id} close={close} /> : null}
+        {modal.kind === "lock" ? <Lock {...props} then={modal.then} close={close} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function Servers({ state, command, close }: ScreenProps & { close: () => void }): ReactElement {
+  useEffect(() => {
+    void command("pingServers");
+  }, []);
+  return (
+    <>
+      <h2>Locations</h2>
+      <p className="muted">Live ping from this PC.</p>
+      {state.servers.map((server) => {
+        const q = qualityOf(server.pingMs, false);
+        return (
+          <button key={server.id} type="button" className={state.serverId === server.id ? "glass server on" : "glass server"} onClick={() => void command("selectServer", { id: server.id }).then(close)}>
+            <UkFlag small />
+            <span><strong>{server.name}</strong><small>{server.location}</small></span>
+            <span className="loc-right"><QualityBars bars={q.bars} /><b>{server.checking ? "…" : server.pingMs != null ? `${server.pingMs} ms` : "—"}</b></span>
+          </button>
+        );
+      })}
+      <div className="glass gblock">
+        <strong>More locations coming</strong>
+        <small className="muted">GhostVPN runs on its own private servers. New cities appear here automatically when they're added.</small>
+      </div>
+      <div className="buttons"><button className="ghost-btn" type="button" onClick={() => void command("pingServers")}>Ping again</button><button className="primary" type="button" onClick={close}>Done</button></div>
+    </>
+  );
+}
+
+function Split({ state, safe, close }: ScreenProps & { close: () => void }): ReactElement {
+  const [items, setItems] = useState<string[]>(state.splitExcludes);
+  const [text, setText] = useState("");
+  const add = (): void => {
+    const value = text.trim().toLowerCase();
+    if (!value) return;
+    if (!/^(\d+\.\d+\.\d+\.\d+(\/\d{1,2})?|[a-z0-9.-]+\.[a-z]{2,})$/.test(value)) return;
+    setItems((list) => [...new Set([...list, value])]);
+    setText("");
+  };
+  return (
+    <>
+      <h2>Split tunnelling</h2>
+      <p className="muted">Addresses and sites listed here skip the VPN and use your normal connection, for example your home network (192.168.0.0/16), a printer, or a site that blocks VPNs. Sites are looked up when you connect. Windows' WireGuard can't split by app, so this works by address.</p>
+      <div className="trusted">
+        <input placeholder="192.168.0.0/16, 8.8.8.8 or bbc.co.uk" value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.key === "Enter" && add()} aria-label="Address or site to exclude" />
+        <button className="mini" type="button" onClick={add}>Add</button>
+      </div>
+      <div className="excludes">
+        {items.length === 0 ? <p className="muted small">Nothing excluded. Everything goes through London.</p> : null}
+        {items.map((item) => (
+          <div className="trusted" key={item}><span>{item}</span><button className="mini" type="button" onClick={() => setItems((list) => list.filter((x) => x !== item))}>Remove</button></div>
+        ))}
+      </div>
+      {state.killSwitch && items.length ? <p className="muted small">With the kill switch on, excluded addresses are blocked rather than sent outside the tunnel.</p> : null}
+      <div className="buttons">
+        <button className="ghost-btn" type="button" onClick={close}>Cancel</button>
+        <button className="primary" type="button" onClick={() => void safe("split", { excludes: items }, state.phase === "connected" ? "Applied and reconnected" : "Saved").then(close)}>Save</button>
+      </div>
+    </>
+  );
+}
+
+function AvatarPicker({ value, onPick }: { value: string; onPick: (id: string) => void }): ReactElement {
+  return (
+    <div className="avatars">
+      {AVATARS.map(([id, glyph]) => (
+        <button key={id} type="button" className={value === id ? "avatar pick on" : "avatar pick"} onClick={() => onPick(id)} aria-label={id} aria-pressed={value === id}>{glyph}</button>
+      ))}
+    </div>
+  );
+}
+
+function Profile({ state, safe, close }: ScreenProps & { close: () => void }): ReactElement {
+  const [name, setName] = useState(state.me?.displayName || "");
+  const [avatar, setAvatar] = useState(state.me?.avatar || "ghost");
+  return (
+    <>
+      <h2>Your profile</h2>
+      <p className="muted">How this PC shows up to the admin.</p>
+      <div className="trusted"><span className="avatar big">{emoji(avatar)}</span><input placeholder="Your name" value={name} maxLength={32} onChange={(event) => setName(event.target.value)} aria-label="Your name" /></div>
+      <AvatarPicker value={avatar} onPick={setAvatar} />
+      <div className="buttons">
+        <button className="ghost-btn" type="button" onClick={close}>Cancel</button>
+        <button className="primary" type="button" disabled={!name.trim()} onClick={() => void safe("saveProfile", { displayName: name.trim(), avatar }, "Profile saved").then((ok) => ok && close())}>Save</button>
+      </div>
+    </>
+  );
+}
+
+function PeerEdit({ peers, id, safe, loadPeers, close }: ScreenProps & { id: string; close: () => void }): ReactElement {
+  const peer = peers.find((item) => item.clientId === id);
+  const [name, setName] = useState(peer?.displayName || peer?.name || "");
+  const [avatar, setAvatar] = useState(peer?.avatar || "ghost");
+  const [cap, setCap] = useState(peer?.capGb || 0);
+  const [admin, setAdmin] = useState(Boolean(peer?.admin));
+  if (!peer) return <p className="muted">That device has gone.</p>;
+  return (
+    <>
+      <h2>{peer.displayName || peer.name}</h2>
+      <p className="muted">Device “{peer.name}” · {formatBytes(peer.monthBytes ?? 0)} this month</p>
+      <div className="trusted"><span className="avatar big">{emoji(avatar)}</span><input value={name} maxLength={32} onChange={(event) => setName(event.target.value)} aria-label="Name" /></div>
+      <AvatarPicker value={avatar} onPick={setAvatar} />
+      <strong className="label">Monthly data cap</strong>
+      <div className="chips">
+        {[0, 5, 10, 25, 50, 100].map((gb) => (
+          <button key={gb} type="button" className={cap === gb ? "chip on" : "chip"} onClick={() => setCap(gb)}>{gb === 0 ? "No cap" : `${gb} GB`}</button>
+        ))}
+      </div>
+      <small className="muted">At the cap the server pauses their tunnel until next month, or until you raise it.</small>
+      {!peer.you ? <Toggle title="Admin" body="Can manage friends from GhostVPN with no token." on={admin} onChange={setAdmin} /> : null}
+      <div className="buttons">
+        <button className="ghost-btn" type="button" onClick={close}>Cancel</button>
+        <button
+          className="primary"
+          type="button"
+          onClick={() => {
+            const body: Record<string, unknown> = { id };
+            if (name.trim() && name.trim() !== (peer.displayName || "")) body.displayName = name.trim();
+            if (avatar !== peer.avatar) body.avatar = avatar;
+            if (cap !== (peer.capGb || 0)) body.capGb = cap;
+            if (admin !== Boolean(peer.admin)) body.admin = admin;
+            void safe("editPeer", body, "Saved").then(loadPeers).then(close);
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Lock({ state, safe, go, then, close }: ScreenProps & { then: Screen; close: () => void }): ReactElement {
+  const [pin, setPin] = useState("");
+  const done = (ok: boolean): void => {
+    if (ok) {
+      close();
+      go(then, true);
+    }
+  };
+  return (
+    <div className="lock">
+      <div className="lock-icon">🔒</div>
+      <h2>Locked</h2>
+      <p className="muted">Enter your GhostVPN PIN to open {then === "admin" ? "Admin" : "Settings"}.</p>
+      <input autoFocus type="password" inputMode="numeric" maxLength={8} value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))} onKeyDown={(event) => event.key === "Enter" && void safe("unlock", { pin }).then(done)} aria-label="PIN" />
+      <div className="buttons">
+        {state.helloAvailable ? <button className="ghost-btn" type="button" onClick={() => void safe("hello").then(done)}>Windows Hello</button> : null}
+        <button className="primary" type="button" disabled={pin.length < 4} onClick={() => void safe("unlock", { pin }).then(done)}>Unlock</button>
       </div>
     </div>
   );
@@ -424,30 +751,19 @@ function Settings({ state, command, speed, busy, runSpeed }: ScreenProps): React
 
 // ------------------------------------------------------------------ pieces
 
-function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: ReactNode }): ReactElement {
-  return (
-    <button className={active ? "rail-btn active" : "rail-btn"} type="button" title={label} aria-label={label} onClick={onClick}>
-      {children}
-    </button>
-  );
-}
-
 function CheckTile({ title, on, onClick }: { title: string; on: boolean; onClick: () => void }): ReactElement {
   return (
-    <button className="glass check-tile" type="button" onClick={onClick}>
-      <span>
-        <strong>{title}</strong>
-        <small>{on ? "On" : "Off"}</small>
-      </span>
+    <button className="glass check-tile" type="button" onClick={onClick} aria-pressed={on}>
+      <span><strong>{title}</strong><small>{on ? "On" : "Off"}</small></span>
       <i className={on ? "tick on" : "tick"}>✓</i>
     </button>
   );
 }
 
-function Check({ ok, label }: { ok: boolean; label: string }): ReactElement {
+function Check({ ok, label }: { ok: boolean | null; label: string }): ReactElement {
   return (
-    <span className={ok ? "check ok" : "check"}>
-      <i>✓</i>
+    <span className={ok === true ? "check ok" : ok === false ? "check bad" : "check"}>
+      <i>{ok === false ? "!" : "✓"}</i>
       {label}
     </span>
   );
@@ -466,17 +782,33 @@ function Tile({ label, value, arrow }: { label: string; value: string; arrow?: s
 function Toggle({ title, body, on, onChange }: { title: string; body: string; on: boolean; onChange: (value: boolean) => void }): ReactElement {
   return (
     <button className="glass toggle" type="button" onClick={() => onChange(!on)} aria-pressed={on}>
-      <span>
-        <strong>{title}</strong>
-        <small>{body}</small>
-      </span>
+      <span><strong>{title}</strong><small>{body}</small></span>
       <i className={on ? "switch on" : "switch"} />
     </button>
   );
 }
 
+function QualityBars({ bars }: { bars: number }): ReactElement {
+  return (
+    <span className="qbars" aria-label={`${bars} of 4 bars`}>
+      {[0, 1, 2, 3].map((i) => <i key={i} className={i < bars ? "on" : ""} style={{ height: `${35 + i * 22}%` }} />)}
+    </span>
+  );
+}
+
+function Bars({ values, labels, every }: { values: number[]; labels: string[]; every: number }): ReactElement {
+  const max = Math.max(1, ...values);
+  return (
+    <div className="bars">
+      <div className="bars-row">
+        {values.map((v, i) => <i key={i} className={v > 0 ? "" : "zero"} style={{ height: `${v > 0 ? Math.max(4, (v / max) * 100) : 4}%` }} title={String(v)} />)}
+      </div>
+      <div className="bars-labels">{labels.map((label, i) => <span key={i}>{i % every === 0 ? label : ""}</span>)}</div>
+    </div>
+  );
+}
+
 function Waves({ values }: { values: number[] }): ReactElement {
-  const ref = useRef<SVGSVGElement>(null);
   const w = 300;
   const h = 96;
   const data = values.length > 1 ? values : [];
@@ -485,15 +817,15 @@ function Waves({ values }: { values: number[] }): ReactElement {
   const line = points.map(([x, y], i) => (i === 0 ? `M${x},${y}` : `L${x},${y}`)).join(" ");
   const back = points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x},${Math.min(h, y + 14 + Math.sin(i) * 6)}`).join(" ");
   return (
-    <svg ref={ref} className="waves" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+    <svg className="waves" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
       <defs>
         <linearGradient id="wv1" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#8cf5d2" stopOpacity="0.9" />
-          <stop offset="1" stopColor="#a78bfa" stopOpacity="0.9" />
+          <stop offset="0" style={{ stopColor: "var(--mint)" }} stopOpacity="0.9" />
+          <stop offset="1" style={{ stopColor: "var(--violet)" }} stopOpacity="0.9" />
         </linearGradient>
         <linearGradient id="wv2" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#a78bfa" stopOpacity="0.55" />
-          <stop offset="1" stopColor="#a78bfa" stopOpacity="0.05" />
+          <stop offset="0" style={{ stopColor: "var(--violet)" }} stopOpacity="0.55" />
+          <stop offset="1" style={{ stopColor: "var(--violet)" }} stopOpacity="0.05" />
         </linearGradient>
       </defs>
       {data.length > 1 ? (
@@ -508,9 +840,9 @@ function Waves({ values }: { values: number[] }): ReactElement {
   );
 }
 
-function UkFlag(): ReactElement {
+function UkFlag({ small }: { small?: boolean }): ReactElement {
   return (
-    <svg className="flag" viewBox="0 0 60 60" aria-label="United Kingdom">
+    <svg className={small ? "flag small" : "flag"} viewBox="0 0 60 60" aria-label="United Kingdom">
       <clipPath id="fc"><circle cx="30" cy="30" r="30" /></clipPath>
       <g clipPath="url(#fc)">
         <rect width="60" height="60" fill="#012169" />
@@ -525,16 +857,40 @@ function UkFlag(): ReactElement {
 
 const icon = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
 function IconShield(): ReactElement { return <svg {...icon}><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" /><path d="M12 3v18" /></svg>; }
-function IconPlus(): ReactElement { return <svg {...icon}><path d="M12 5v14M5 12h14" /></svg>; }
+function IconBars(): ReactElement { return <svg {...icon}><path d="M6 20V11M12 20V5M18 20v-6" /></svg>; }
+function IconPlus(): ReactElement { return <svg {...icon}><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>; }
 function IconCrown(): ReactElement { return <svg {...icon}><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5z" /></svg>; }
 function IconGear(): ReactElement { return <svg {...icon}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" /></svg>; }
-function IconUser(): ReactElement { return <svg {...icon} width={18} height={18}><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>; }
 
 // ------------------------------------------------------------------ helpers
 
 function screenFor(preview: string | null): Screen {
-  if (preview === "admin" || preview === "invite" || preview === "settings") return preview;
+  if (preview === "admin" || preview === "invite" || preview === "settings" || preview === "stats") return preview;
+  if (preview === "peer") return "admin";
+  if (preview === "split" || preview === "profile" || preview === "update") return "settings";
   return "home";
+}
+
+function modalFor(preview: string | null): Modal {
+  if (preview === "servers") return { kind: "servers" };
+  if (preview === "split") return { kind: "split" };
+  if (preview === "profile") return { kind: "profile" };
+  if (preview === "peer") return { kind: "peer", id: "7" };
+  if (preview === "lock") return { kind: "lock", then: "settings" };
+  return null;
+}
+
+function qualityOf(ping: number | null, reconnecting: boolean): { label: string; bars: number } {
+  if (reconnecting) return { label: "Poor", bars: 1 };
+  if (ping === null) return { label: "Checking", bars: 0 };
+  if (ping < 60) return { label: "Excellent", bars: 4 };
+  if (ping < 120) return { label: "Good", bars: 3 };
+  if (ping < 220) return { label: "Fair", bars: 2 };
+  return { label: "Poor", bars: 1 };
+}
+
+function monthName(key: string): string {
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(key.slice(-2)) - 1] ?? key;
 }
 
 function isOnline(peer: PeerRow): boolean {
@@ -557,3 +913,5 @@ function session(state: AppState): string {
 function cleanError(message: string): string {
   return message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, "");
 }
+
+export type { ReactNode };

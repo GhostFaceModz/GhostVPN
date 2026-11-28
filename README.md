@@ -6,21 +6,28 @@
 
 A private WireGuard tunnel for you and a few friends. It is not a public VPN service. The server is a small Ubuntu VM you control. The Windows and Android apps are a friendly front door: one big connect button, and they drive the official WireGuard tunnel instead of inventing their own cryptography.
 
-The app connects automatically when you open it. Version 1.4 brings back the glass design: a reaper orb that ignites when you connect and powers down when you disconnect, real live speed and data, a leak check, ad and tracker counts from the London server, a speed test, invites by QR code, admin kick and block, and on Android a home-screen widget and a quick-settings tile.
+The app connects automatically when you open it. Version 1.5 adds a floating glass dock (Android) and glass rail (Windows) with a sliding active pill and page transitions, a full-width layout that fills phones and unfolded foldables, auto-reconnect with drop and back alerts, a server picker with live ping, split tunnelling, friend profiles with avatars and per-friend data caps, usage history charts, Ember, Ice and Violet reaper themes, an app lock, one-tap updates, and admin that unlocks itself on your own devices. It also fixes "IP Visible" showing while connected and the London ping showing "—".
 
 ![Home on Windows](docs/screenshots/desktop-home.png)
 
 ## Downloads
 
-Get **v1.4.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.4.0 links.
+Get **v1.5.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.5.0 links.
 
-- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.4.0.exe) · [v1.4.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.4.0/GhostVPN-Setup-1.4.0.exe)
-- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.4.0.apk) · [v1.4.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.4.0/GhostVPN-1.4.0.apk)
-- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.4.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.4.0/ghostvpn-server.tar.gz)
+- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.5.0.exe) · [v1.5.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.5.0/GhostVPN-Setup-1.5.0.exe)
+- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.5.0.apk) · [v1.5.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.5.0/GhostVPN-1.5.0.apk)
+- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.5.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.5.0/ghostvpn-server.tar.gz)
 
 ## Screenshots
 
 These are renders of the real app code (Electron renderer in headless Chrome; Android Compose screens through Robolectric and Roborazzi) filled with sample numbers.
+
+The glass navigation: the gradient pill slides to the tab you pick, the icon bounces and the label fades in.
+
+<p>
+  <img src="docs/screenshots/android-nav-dock.gif" alt="Android glass dock animation" width="420">
+  <img src="docs/screenshots/desktop-rail.gif" alt="Windows glass rail animation" width="120">
+</p>
 
 Connect and disconnect: the orb ignites with an ember pulse and a ring sweep, and powers down to standby.
 
@@ -29,29 +36,49 @@ Connect and disconnect: the orb ignites with an ember pulse and a ring sweep, an
   <img src="docs/screenshots/android-connect.gif" alt="Android connect animation" width="300">
 </p>
 
-Windows: home, standby, invite, admin and settings.
+Windows: home, standby, usage, invite, admin, settings, locations, split tunnelling, editing a friend, the app lock, and the Ember and Ice themes.
 
 ![Windows home](docs/screenshots/desktop-home.png)
 ![Windows standby](docs/screenshots/desktop-home-off.png)
+![Windows usage](docs/screenshots/desktop-stats.png)
 ![Windows invite](docs/screenshots/desktop-invite.png)
 ![Windows admin](docs/screenshots/desktop-admin.png)
 ![Windows settings](docs/screenshots/desktop-settings.png)
+![Windows locations](docs/screenshots/desktop-servers.png)
+![Windows split tunnelling](docs/screenshots/desktop-split.png)
+![Windows edit friend](docs/screenshots/desktop-peer.png)
+![Windows app lock](docs/screenshots/desktop-lock.png)
+![Windows Ember theme](docs/screenshots/desktop-ember.png)
+![Windows Ice theme](docs/screenshots/desktop-ice.png)
 
-Android: a normal single-column phone layout on every screen size, foldables included.
+Android on a normal phone (412 dp wide):
 
 <p>
-  <img src="docs/screenshots/android-home-connected.png" alt="Android home" width="260">
-  <img src="docs/screenshots/android-home-standby.png" alt="Android standby" width="260">
-  <img src="docs/screenshots/android-stats.png" alt="Android usage" width="260">
+  <img src="docs/screenshots/android-home-connected.png" alt="Android home" width="250">
+  <img src="docs/screenshots/android-home-standby.png" alt="Android standby" width="250">
+  <img src="docs/screenshots/android-stats.png" alt="Android usage" width="250">
 </p>
 <p>
-  <img src="docs/screenshots/android-invite.png" alt="Android invite" width="260">
-  <img src="docs/screenshots/android-settings.png" alt="Android settings" width="260">
-  <img src="docs/screenshots/android-admin.png" alt="Android admin" width="260">
+  <img src="docs/screenshots/android-settings.png" alt="Android settings" width="250">
+  <img src="docs/screenshots/android-admin.png" alt="Android admin" width="250">
+  <img src="docs/screenshots/android-peer-edit.png" alt="Android edit friend" width="250">
 </p>
 <p>
-  <img src="docs/screenshots/android-widget.png" alt="Android home-screen widget" width="260">
+  <img src="docs/screenshots/android-servers.png" alt="Android locations" width="250">
+  <img src="docs/screenshots/android-split-tunnel.png" alt="Android split tunnelling" width="250">
+  <img src="docs/screenshots/android-invite.png" alt="Android invite" width="250">
 </p>
+<p>
+  <img src="docs/screenshots/android-home-ember.png" alt="Android Ember theme" width="250">
+  <img src="docs/screenshots/android-home-ice.png" alt="Android Ice theme" width="250">
+  <img src="docs/screenshots/android-widget.png" alt="Android home-screen widget" width="250">
+</p>
+
+Android on an unfolded Galaxy Z Fold5 (about 830 dp wide): the layout fills the screen and goes two-column.
+
+![Android Fold home](docs/screenshots/android-fold-home-connected.png)
+![Android Fold usage](docs/screenshots/android-fold-stats.png)
+![Android Fold settings](docs/screenshots/android-fold-settings.png)
 
 ## What works how
 
@@ -60,7 +87,16 @@ Android: a normal single-column phone layout on every screen size, foldables inc
 | Auto-enrol and connect | The app enrols itself with the London server on first open and connects. WireGuard is built in on Android and bundled on Windows. |
 | Live speed, data, session | Real numbers from the tunnel's byte counters. |
 | Ads and trackers blocked | AdGuard's blocked count and DNS lookups from the server (`/v1/stats`). AdGuard does not split ads from trackers, so it is one number. |
-| Leak check | Checks that your public IP is the London server and that an ad domain resolves to the AdGuard block address. |
+| Leak check | Asks the GhostVPN API whether the request came through the tunnel, and checks your public IP (two services) is the London server; retries for a few seconds after connecting, then re-checks every 5 minutes. Shows "Checking" until it knows. DNS: an ad domain must resolve to the AdGuard block address. |
+| Ping and connection quality | Ping to the server's tunnel address (10.8.0.1), with a TCP fallback when ICMP is filtered. Bars: under 60 ms excellent, 120 good, 220 fair. |
+| Auto-reconnect and alerts | If the tunnel stops (service stopped, or no handshake and no ping replies), GhostVPN reconnects with backoff and notifies you when it drops and when it is back. Turn alerts off in Settings. |
+| Locations | London with live ping. More cities appear when servers are added to the config (`servers` list). |
+| Split tunnelling | Android: pick apps that skip the VPN (WireGuard's excluded applications). Windows: list addresses, ranges or sites that skip the VPN (WireGuard on Windows cannot split by app, so GhostVPN carves them out of AllowedIPs; sites are looked up when you connect). With the kill switch on, excluded traffic is blocked rather than leaked. |
+| Profiles and data caps | Each device has a name and avatar. Admins can set a monthly cap per friend; at the cap the server pauses that tunnel until the next month or until the cap is raised. |
+| Usage history | Daily and monthly data on each device, stored locally; ads blocked per hour over the last 24 hours from the server. |
+| Themes | Violet, Ember and Ice change the accent colours and tint the reaper art. |
+| App lock | Android: fingerprint, face or the phone's PIN before Settings and Admin. Windows: a GhostVPN PIN, or Windows Hello where available. |
+| One-tap updates | Settings, Updates checks GitHub's latest release. Android downloads the APK and opens the installer; Windows downloads the installer, runs it and closes GhostVPN. |
 | Speed test | Downloads 8 MB and uploads 3 MB to the London server through the tunnel. Limited to 8 runs per 10 minutes. |
 | Kill switch | Windows: firewall rules that only allow the tunnel. Android: turns on through Android's Always-on VPN and "Block connections without VPN" settings, which the app opens for you. |
 | Ghost Mode | Ad blocking plus kill switch plus leak check in one switch. |
@@ -68,7 +104,7 @@ Android: a normal single-column phone layout on every screen size, foldables inc
 | Smart Wi-Fi | Windows: auto-connect except on Wi-Fi networks you mark as trusted. Android: "Public Wi-Fi" connects when the phone joins Wi-Fi while GhostVPN is running (Android does not let apps read Wi-Fi names without location access). |
 | Data alerts | Counted on each device per month, with a notification when you pass your limit. |
 | Invite friends | A QR code and link to the download page. Friends install the app and it joins by itself. |
-| Admin | Paste the admin token from the server's credentials file once. Then see devices, kick (they can rejoin) or block (they cannot). |
+| Admin | Devices marked as admin on the server unlock Admin by themselves: each request is signed with the device's WireGuard key (X25519 with the server's key, then HMAC), so there is nothing to type. Admins can promote another device from Edit. The admin token from the server's credentials file still works as a fallback. Optional `AUTO_ADMIN_NAMES` in the server's `api.env` promotes the first device with a given name once. Kick (they can rejoin) or block (they cannot). |
 | Widget and tile (Android) | The widget shows status, ping and data and toggles the tunnel. The quick-settings tile toggles the tunnel directly. |
 
 ## Install
@@ -76,15 +112,15 @@ Android: a normal single-column phone layout on every screen size, foldables inc
 ### Windows
 
 1. Nothing else to install. The installer includes WireGuard's own signed tunnel files, so you do not need the WireGuard app.
-2. Download `GhostVPN-Setup-1.4.0.exe` and open it.
+2. Download `GhostVPN-Setup-1.5.0.exe` and open it.
 3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
 4. Windows asks for administrator permission once, at install, and each time GhostVPN opens (it needs it to start the tunnel). The app enrols itself and connects when it opens. No invite, no QR code.
 
 ### Android
 
-1. Download `GhostVPN-1.4.0.apk` in Chrome.
+1. Download `GhostVPN-1.5.0.apk` in Chrome.
 2. If Android asks, allow installs from the browser.
-3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: 1.4.0 is signed with GhostVPN's own release key instead of a debug key, and later updates install over it.
+3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: GhostVPN 1.4 and later are signed with GhostVPN's own release key, so 1.5.0 installs over 1.4.0, and later updates install over it (Settings, Updates).
 4. Open GhostVPN. It enrols itself and connects. Android asks for VPN permission once: tap OK. No invite, no QR code, no WireGuard app.
 
 ### Server
@@ -204,7 +240,7 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Download [GhostVPN-Setup-1.4.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.4.0.exe) from the release. Nothing else needs installing.
+Download [GhostVPN-Setup-1.5.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.5.0.exe) from the release. Nothing else needs installing.
 
 Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
@@ -233,7 +269,7 @@ npm run pack:win
 
 ## 6. Android app
 
-Download [GhostVPN-1.4.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.4.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
+Download [GhostVPN-1.5.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.5.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
 
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 

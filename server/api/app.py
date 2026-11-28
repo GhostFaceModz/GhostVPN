@@ -39,7 +39,8 @@ PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}={0,2}$")
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_BODY = 8192
-VERSION = "1.1.0"
+VERSION = "1.5.0"
+AVATARS = {"ghost", "reaper", "skull", "bat", "moon", "flame", "bolt", "star", "crown", "gem", "cat", "fox"}
 
 
 class ApiError(Exception):
@@ -74,6 +75,8 @@ class Settings:
     adguard_url: str = ""
     adguard_username: str = ""
     adguard_password: str = ""
+    auto_admin_names: str = ""
+    profiles_path: Path = Path("/data/profiles.json")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -101,6 +104,8 @@ class Settings:
             adguard_url=os.environ.get("ADGUARD_URL", "").strip().rstrip("/"),
             adguard_username=os.environ.get("ADGUARD_USERNAME", "").strip(),
             adguard_password=os.environ.get("ADGUARD_PASSWORD", "").strip(),
+            auto_admin_names=os.environ.get("AUTO_ADMIN_NAMES", "").strip(),
+            profiles_path=Path(os.environ.get("PROFILES_PATH", "/data/profiles.json")),
         )
 
 
@@ -390,6 +395,106 @@ def _expired(item: dict[str, Any]) -> bool:
     return bool(expires) and time.time() > float(expires)
 
 
+# ---------------------------------------------------------------- device identity
+#
+# Apps prove which enrolled device they are without any new secret: both sides
+# can compute the same X25519 shared secret, the device from its WireGuard
+# private key and the server's public key, and this API from the server's
+# WireGuard private key (in wg-easy's database) and the device's public key.
+# Requests carry an HMAC over method, path and time made with that secret.
+
+_P = 2**255 - 19
+_A24 = 121665
+
+
+def x25519(k: bytes, u: bytes) -> bytes:
+    """RFC 7748 X25519, constant structure, pure Python (no extra packages)."""
+    kk = bytearray(k)
+    kk[0] &= 248
+    kk[31] &= 127
+    kk[31] |= 64
+    scalar = int.from_bytes(kk, "little")
+    x1 = int.from_bytes(u, "little") & ((1 << 255) - 1)
+    x2, z2, x3, z3, swap = 1, 0, x1, 1, 0
+    for t in reversed(range(255)):
+        bit = (scalar >> t) & 1
+        swap ^= bit
+        if swap:
+            x2, x3 = x3, x2
+            z2, z3 = z3, z2
+        swap = bit
+        a = (x2 + z2) % _P
+        aa = a * a % _P
+        b = (x2 - z2) % _P
+        bb = b * b % _P
+        e = (aa - bb) % _P
+        c = (x3 + z3) % _P
+        d = (x3 - z3) % _P
+        da = d * a % _P
+        cb = c * b % _P
+        x3 = (da + cb) ** 2 % _P
+        z3 = x1 * (da - cb) ** 2 % _P
+        x2 = aa * bb % _P
+        z2 = e * (aa + _A24 * e) % _P
+    if swap:
+        x2, x3 = x3, x2
+        z2, z3 = z3, z2
+    return (x2 * pow(z2, _P - 2, _P) % _P).to_bytes(32, "little")
+
+
+def device_signature(shared: bytes, method: str, path: str, stamp: str) -> str:
+    return hmac.new(shared, f"{method.upper()}\n{path}\n{stamp}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def is_private_ip(ip: str) -> bool:
+    import ipaddress
+
+    try:
+        return ipaddress.ip_address(ip).is_private
+    except ValueError:
+        return False
+
+
+class ProfileStore:
+    """Per-device extras: display name, avatar, admin flag, monthly data cap."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.RLock()
+        self.data: dict[str, Any] = {"devices": {}, "autoPromoted": []}
+        if path.exists():
+            try:
+                loaded = json.loads(path.read_text("utf-8"))
+                if isinstance(loaded, dict):
+                    self.data.update(loaded)
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    def save(self) -> None:
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data, indent=2), "utf-8")
+            os.chmod(tmp, 0o600)
+            tmp.replace(self.path)
+
+    def get(self, client_id: str) -> dict[str, Any]:
+        with self._lock:
+            return dict(self.data["devices"].get(str(client_id), {}))
+
+    def update(self, client_id: str, **fields: Any) -> dict[str, Any]:
+        with self._lock:
+            row = self.data["devices"].setdefault(str(client_id), {})
+            row.update({k: v for k, v in fields.items() if v is not None})
+            self.save()
+            return dict(row)
+
+    def forget(self, client_id: str) -> None:
+        with self._lock:
+            self.data["devices"].pop(str(client_id), None)
+            self.save()
+
+
 class WgEasyClient:
     def __init__(self, settings: Settings, opener: Callable[..., Any] | None = None) -> None:
         self.settings = settings
@@ -430,6 +535,9 @@ class WgEasyClient:
             self._request("DELETE", f"/api/client/{client_id}", None)
         except WgEasyError:
             return
+
+    def set_enabled(self, client_id: str, enabled: bool) -> None:
+        self._request("POST", f"/api/client/{client_id}/{'enable' if enabled else 'disable'}", {})
 
     def enroll(self, name: str, public_key: str) -> dict[str, Any]:
         """Create a peer, then swap in the device's public key.
@@ -517,6 +625,9 @@ class App:
         self.wg = wg
         self.limiter = limiter or RateLimiter()
         self._stats_cache: tuple[float, dict[str, Any]] | None = None
+        self.profiles = ProfileStore(settings.profiles_path)
+        self._shared: dict[str, bytes] = {}
+        self._server_key: bytes | None = None
 
     def handle(self, method: str, path: str, headers: dict[str, str], body: bytes, client_ip: str) -> tuple[int, dict[str, Any]]:
         try:
@@ -540,6 +651,26 @@ class App:
             }
         if method == "GET" and route == "/v1/stats":
             return self._stats()
+        if method == "GET" and route == "/v1/whoami":
+            # Through the tunnel the request reaches us from inside the server
+            # (a private address); without it, from the phone's real address.
+            return {"ok": True, "ip": client_ip, "inTunnel": is_private_ip(client_ip)}
+        if route == "/v1/me" and method == "GET":
+            return self._me(self._device(headers, method, route))
+        if route == "/v1/me" and method == "POST":
+            client_id = self._device(headers, method, route)
+            data = self._json(body)
+            self.profiles.update(client_id, **self._profile_fields(data, admin_fields=False))
+            return self._me(client_id)
+        if route.startswith("/v1/admin/peers/") and route.endswith("/profile") and method == "POST":
+            self._require_admin(headers, method, route)
+            client_id = route.split("/")[-2]
+            data = self._json(body)
+            fields = self._profile_fields(data, admin_fields=True)
+            self.profiles.update(client_id, **fields)
+            if "capGb" in fields:
+                self.enforce_caps(force=True)
+            return {"ok": True, "peer": next((r for r in self._peer_rows() if r["clientId"] == client_id), None)}
         if route == "/v1/redeem" and method == "POST":
             self.limiter.check(client_ip)
             return self._redeem(self._json(body))
@@ -547,48 +678,177 @@ class App:
             self.limiter.check(f"enroll:{client_ip}")
             return self._enroll(self._json(body))
         if route == "/v1/admin/groups" and method == "GET":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             return {"groups": self.store.list_groups()}
         if route == "/v1/admin/groups" and method == "POST":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             return self._create_group(self._json(body))
         if route.startswith("/v1/admin/groups/") and method == "DELETE":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             revoked = self.store.revoke_group(route.rsplit("/", 1)[-1])
             for client_id in revoked.get("clientIds", []):
                 self.wg.delete(str(client_id))
             return {"revoked": revoked}
         if route == "/v1/admin/peers" and method == "GET":
-            self._require_admin(headers)
-            return {"peers": self._peer_rows()}
+            viewer = self._require_admin(headers, method, route)
+            return {"peers": self._peer_rows(viewer)}
         if route.startswith("/v1/admin/peers/") and route.endswith("/kick") and method == "POST":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             client_id = route.split("/")[-2]
             return self._kick(client_id)
         if route.startswith("/v1/admin/peers/") and route.endswith("/block") and method == "POST":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             client_id = route.split("/")[-2]
             return self._block(client_id)
         if route == "/v1/speedtest" and method == "POST":
-            self.limiter.check(f"speed:{client_ip}")
+            self.limiter.check(f"speed:{headers.get('x-ghost-key') or client_ip}")
             return {"ok": True, "bytes": len(body)}
         if route == "/v1/admin/invites" and method == "GET":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             return {"invites": self.store.list_public()}
         if route == "/v1/admin/invites" and method == "POST":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             return self._create(self._json(body))
         if route.startswith("/v1/admin/invites/") and method == "DELETE":
-            self._require_admin(headers)
+            self._require_admin(headers, method, route)
             code = route.rsplit("/", 1)[-1]
             return {"revoked": self.store.revoke(code)}
         raise ApiError(404, "not_found", "No such GhostVPN API route.")
 
-    def _require_admin(self, headers: dict[str, str]) -> None:
-        expected = f"Bearer {self.settings.admin_token}"
+    def _require_admin(self, headers: dict[str, str], method: str = "", route: str = "") -> str:
+        """Admin token, or a signed request from a device flagged admin. Returns the device id or ""."""
         got = headers.get("authorization") or headers.get("Authorization") or ""
-        if not hmac.compare_digest(got, expected):
-            raise ApiError(401, "unauthorized", "Admin token missing or wrong.")
+        if got and hmac.compare_digest(got, f"Bearer {self.settings.admin_token}"):
+            return ""
+        if headers.get("x-ghost-key") or headers.get("X-Ghost-Key"):
+            client_id = self._device(headers, method, route)
+            if self.profiles.get(client_id).get("admin"):
+                return client_id
+            raise ApiError(403, "not_admin", "This device isn't an admin. Ask the owner to promote it.")
+        raise ApiError(401, "unauthorized", "Admin token missing or wrong.")
+
+    def _server_private_key(self) -> bytes:
+        if self._server_key is None:
+            connection = sqlite3.connect(f"file:{self.settings.wg_db_path}?mode=ro", uri=True, timeout=5)
+            try:
+                row = connection.execute("SELECT private_key FROM interfaces_table LIMIT 1").fetchone()
+            finally:
+                connection.close()
+            if not row or not row[0]:
+                raise ApiError(503, "no_server_key", "The server key isn't available yet.")
+            self._server_key = base64.b64decode(row[0])
+        return self._server_key
+
+    def _client_for_key(self, public_key: str) -> str:
+        connection = sqlite3.connect(f"file:{self.settings.wg_db_path}?mode=ro", uri=True, timeout=5)
+        try:
+            row = connection.execute("SELECT id, enabled FROM clients_table WHERE public_key = ?", (public_key,)).fetchone()
+        finally:
+            connection.close()
+        if not row:
+            raise ApiError(401, "unknown_device", "This device isn't enrolled on this server.")
+        return str(row[0])
+
+    def _device(self, headers: dict[str, str], method: str, route: str) -> str:
+        """Checks a request signed with the device's WireGuard key. Returns its client id."""
+        lower = {k.lower(): v for k, v in headers.items()}
+        key = lower.get("x-ghost-key", "").strip()
+        stamp = lower.get("x-ghost-time", "").strip()
+        sig = lower.get("x-ghost-sig", "").strip().lower()
+        if not (valid_public_key(key) and stamp.isdigit() and sig):
+            raise ApiError(401, "unsigned", "This request needs the device signature.")
+        if abs(time.time() - int(stamp)) > 300:
+            raise ApiError(401, "clock", "This device's clock is off by more than 5 minutes.")
+        client_id = self._client_for_key(key)
+        shared = self._shared.get(key)
+        if shared is None:
+            shared = x25519(self._server_private_key(), base64.b64decode(key))
+            self._shared[key] = shared
+        if not hmac.compare_digest(device_signature(shared, method, route, stamp), sig):
+            raise ApiError(401, "bad_signature", "The device signature didn't match.")
+        return client_id
+
+    def _profile_fields(self, data: dict[str, Any], admin_fields: bool) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if "displayName" in data:
+            name = re.sub(r"[\x00-\x1f<>]", "", str(data.get("displayName") or "")).strip()[:32]
+            out["displayName"] = name
+        if "avatar" in data:
+            avatar = str(data.get("avatar") or "ghost")
+            if avatar not in AVATARS:
+                raise ApiError(400, "bad_avatar", "Unknown avatar.")
+            out["avatar"] = avatar
+        if admin_fields and "capGb" in data:
+            try:
+                cap = float(data.get("capGb") or 0)
+            except (TypeError, ValueError) as exc:
+                raise ApiError(400, "bad_request", "capGb must be a number.") from exc
+            if not 0 <= cap <= 10000:
+                raise ApiError(400, "bad_request", "capGb must be between 0 and 10000.")
+            out["capGb"] = cap
+        if admin_fields and "admin" in data:
+            out["admin"] = bool(data.get("admin"))
+        return out
+
+    def _me(self, client_id: str) -> dict[str, Any]:
+        profile = self.profiles.get(client_id)
+        row = next((r for r in self._peer_rows(client_id) if r["clientId"] == client_id), {})
+        return {
+            "ok": True,
+            "clientId": client_id,
+            "name": row.get("name") or "device",
+            "displayName": profile.get("displayName") or "",
+            "avatar": profile.get("avatar") or "ghost",
+            "admin": bool(profile.get("admin")),
+            "capGb": profile.get("capGb") or 0,
+            "monthBytes": row.get("monthBytes") or 0,
+            "capped": bool(profile.get("capped")),
+        }
+
+    def _month_usage(self, client_id: str, total: int) -> int:
+        """Bytes this calendar month, from wg-easy's running counters and a stored baseline."""
+        month = time.strftime("%Y-%m")
+        profile = self.profiles.get(client_id)
+        if profile.get("month") != month or total < int(profile.get("base", 0)):
+            changes: dict[str, Any] = {"month": month, "base": 0 if profile.get("month") == month else total}
+            if profile.get("month") != month and profile.get("capped"):
+                changes["capped"] = False
+            self.profiles.update(client_id, **changes)
+            profile = self.profiles.get(client_id)
+        return max(0, total - int(profile.get("base", 0)))
+
+    def enforce_caps(self, force: bool = False) -> None:
+        try:
+            listing = self.wg.list_clients()
+        except Exception:
+            return
+        for item in listing:
+            client_id = str(item.get("id"))
+            total = int(item.get("transferRx") or 0) + int(item.get("transferTx") or 0)
+            used = self._month_usage(client_id, total)
+            profile = self.profiles.get(client_id)
+            cap = float(profile.get("capGb") or 0)
+            over = cap > 0 and used >= cap * 1_000_000_000
+            if over and not profile.get("capped"):
+                try:
+                    self.wg.set_enabled(client_id, False)
+                    self.profiles.update(client_id, capped=True)
+                except Exception:
+                    pass
+            elif profile.get("capped") and not over:
+                try:
+                    self.wg.set_enabled(client_id, True)
+                    self.profiles.update(client_id, capped=False)
+                except Exception:
+                    pass
+
+    def maybe_auto_admin(self, client_id: str, device_name: str) -> None:
+        names = [n.strip().lower() for n in self.settings.auto_admin_names.split(",") if n.strip()]
+        done = self.profiles.data.setdefault("autoPromoted", [])
+        lowered = device_name.lower()
+        if lowered in names and lowered not in done:
+            done.append(lowered)
+            self.profiles.update(client_id, admin=True)
 
     def _json(self, body: bytes) -> dict[str, Any]:
         if len(body) > MAX_BODY:
@@ -664,7 +924,7 @@ class App:
         )
         return created
 
-    def _peer_rows(self) -> list[dict[str, Any]]:
+    def _peer_rows(self, viewer: str = "") -> list[dict[str, Any]]:
         live: dict[str, dict[str, Any]] = {}
         try:
             listing = self.wg.list_clients()
@@ -675,16 +935,27 @@ class App:
                 live[str(item.get("id"))] = item
         rows = []
         for group in self.store.list_devices():
-            live_row = live.get(str(group.get("clientId") or ""))
+            client_id = str(group.get("clientId") or "")
+            live_row = live.get(client_id) or {}
+            profile = self.profiles.get(client_id)
+            total = int(live_row.get("transferRx") or 0) + int(live_row.get("transferTx") or 0)
             rows.append(
                 {
-                    "clientId": group.get("clientId") or "",
+                    "clientId": client_id,
                     "name": group.get("name") or "device",
+                    "displayName": profile.get("displayName") or "",
+                    "avatar": profile.get("avatar") or "ghost",
+                    "admin": bool(profile.get("admin")),
+                    "capGb": profile.get("capGb") or 0,
+                    "capped": bool(profile.get("capped")),
+                    "monthBytes": self._month_usage(client_id, total) if client_id in live else 0,
+                    "you": bool(viewer) and viewer == client_id,
+                    "enabled": bool(live_row.get("enabled", True)),
                     "blocked": bool(group.get("blocked")),
                     "createdAt": group.get("createdAt"),
-                    "transferRx": (live_row or {}).get("transferRx"),
-                    "transferTx": (live_row or {}).get("transferTx"),
-                    "lastHandshake": (live_row or {}).get("latestHandshakeAt"),
+                    "transferRx": live_row.get("transferRx"),
+                    "transferTx": live_row.get("transferTx"),
+                    "lastHandshake": live_row.get("latestHandshakeAt"),
                 }
             )
         return rows
@@ -739,6 +1010,10 @@ class App:
                     data = json.loads(response.read().decode("utf-8"))
                 result["blocked"] = int(data.get("num_blocked_filtering") or 0)
                 result["queries"] = int(data.get("num_dns_queries") or 0)
+                # AdGuard's history arrays, oldest first, in hours or days.
+                result["timeUnits"] = str(data.get("time_units") or "hours")
+                result["blockedSeries"] = [int(v or 0) for v in (data.get("blocked_filtering") or [])][-90:]
+                result["queriesSeries"] = [int(v or 0) for v in (data.get("dns_queries") or [])][-90:]
             except Exception:
                 pass
         self._stats_cache = (now, result)
@@ -747,6 +1022,7 @@ class App:
     def _kick(self, client_id: str) -> dict[str, Any]:
         self.wg.delete(client_id)
         self.store.forget_client(client_id, block=False)
+        self.profiles.forget(client_id)
         return {"ok": True, "clientId": client_id}
 
     def _block(self, client_id: str) -> dict[str, Any]:
@@ -775,6 +1051,7 @@ class App:
             self.store.drop_claim(public_key)
             raise
         self.store.finish_claim(public_key, str(session["clientId"]))
+        self.maybe_auto_admin(str(session["clientId"]), device)
         session["serverName"] = self.settings.server_name
         return session
 
@@ -838,6 +1115,9 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:  # noqa: N802
             self._dispatch()
 
+        def do_PUT(self) -> None:  # noqa: N802
+            self._dispatch()
+
         def do_DELETE(self) -> None:  # noqa: N802
             self._dispatch()
 
@@ -876,7 +1156,9 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             body = self.rfile.read(length) if length else b""
             headers = {key: value for key, value in self.headers.items()}
-            status, payload = app.handle(self.command, self.path, headers, body, self.client_address[0])
+            forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            client_ip = forwarded or self.client_address[0]
+            status, payload = app.handle(self.command, self.path, headers, body, client_ip)
             self._send(status, payload)
 
         def _send(self, status: int, payload: dict[str, Any]) -> None:
@@ -906,6 +1188,16 @@ def main() -> None:
     if settings.bootstrap_group_code:
         store.ensure_group(settings.bootstrap_group_code)
     app = App(settings, store, WgEasyClient(settings))
+
+    def caps() -> None:
+        while True:
+            time.sleep(60)
+            try:
+                app.enforce_caps()
+            except Exception as exc:  # keep the loop alive
+                print(f"cap check failed: {exc}", flush=True)
+
+    threading.Thread(target=caps, name="caps", daemon=True).start()
     serve(app)
 
 

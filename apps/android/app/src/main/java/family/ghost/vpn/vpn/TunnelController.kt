@@ -42,6 +42,17 @@ class TunnelController private constructor(context: Context) {
         return stats.totalRx() to stats.totalTx()
     }
 
+    /** Milliseconds since the last WireGuard handshake, or null before the first one. */
+    fun handshakeAgeMs(): Long? {
+        return try {
+            val stats = backend.getStatistics(tunnel)
+            val latest = stats.peers().maxOfOrNull { stats.peer(it)?.latestHandshakeEpochMillis() ?: 0L } ?: 0L
+            if (latest <= 0L) null else System.currentTimeMillis() - latest
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun lockdown(): Boolean = try {
         backend.isLockdownEnabled
     } catch (_: Exception) {

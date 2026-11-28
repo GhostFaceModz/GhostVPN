@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { certificatePin, requestPinned } from "../src/main/invite";
-import { formatBytes, gatewayFrom, parseInvite, parseWgConfig } from "../src/shared/wg";
+import { allowedIpsExcluding, formatBytes, gatewayFrom, parseInvite, parseWgConfig } from "../src/shared/wg";
 
 const SAMPLE = `[Interface]
 PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEE=
@@ -40,6 +40,8 @@ test("reads a wireguard config and the tunnel gateway", () => {
   assert.equal(parsed.fullTunnel, true);
   assert.equal(parsed.dns, "10.8.0.1");
   assert.equal(gatewayFrom("10.8.0.2/24"), "10.8.0.1");
+  // wg-easy gives /32 addresses; the ping target must still be the server, not ourselves.
+  assert.equal(gatewayFrom("10.8.0.5/32"), "10.8.0.1");
   assert.equal(formatBytes(1536), "1.5 KB");
   assert.equal(formatBytes(null), "—");
 });
@@ -88,4 +90,16 @@ test("refuses a server whose certificate pin does not match", async () => {
   } finally {
     server.close();
   }
+});
+
+test("split tunnel excludes ranges but keeps the tunnel subnet", () => {
+  assert.deepEqual(allowedIpsExcluding([]), ["0.0.0.0/0"]);
+  const list = allowedIpsExcluding(["192.168.0.0/16", "8.8.8.8"]);
+  assert.ok(!list.includes("0.0.0.0/0"));
+  assert.ok(list.includes("10.8.0.0/24") || list.some((c) => c.startsWith("10.0.0.0/")));
+  assert.ok(!list.some((c) => c.startsWith("192.168.")));
+  assert.ok(list.includes("8.8.8.9/32"));
+  assert.ok(list.length < 60);
+  // Excluding everything still keeps the tunnel's own subnet.
+  assert.deepEqual(allowedIpsExcluding(["0.0.0.0/0"]), ["10.8.0.0/24"]);
 });

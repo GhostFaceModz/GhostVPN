@@ -26,6 +26,7 @@ type PinnedOptions = {
   method?: "GET" | "POST" | "DELETE";
   json?: unknown;
   token?: string;
+  headers?: Record<string, string>;
   raw?: boolean;
   maxBytes?: number;
   upload?: Buffer;
@@ -67,6 +68,7 @@ export function requestPinned(
             : {}),
           Accept: options.raw ? "application/octet-stream" : "application/json",
           ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+          ...(options.headers ?? {}),
         },
         rejectUnauthorized: false,
         servername: net.isIP(invite.host) ? undefined : invite.host,

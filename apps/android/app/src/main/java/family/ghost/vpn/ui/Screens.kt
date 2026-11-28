@@ -1,30 +1,38 @@
 package family.ghost.vpn.ui
 
-import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -33,24 +41,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,32 +61,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import family.ghost.vpn.R
 import family.ghost.vpn.util.formatBytes
 import java.util.Locale
 
-enum class Tab { Home, Stats, Invite, Settings, Admin }
+enum class Tab(val label: String) { Home("Home"), Stats("Stats"), Invite("Invite"), Settings("Settings"), Admin("Admin") }
 
 /** Everything the screens can ask for. Kept separate so screenshots can render without a ViewModel. */
 class GhostActions(
@@ -101,331 +97,288 @@ class GhostActions(
     val setAdBlock: (Boolean) -> Unit = {},
     val setStartOnBoot: (Boolean) -> Unit = {},
     val setDataAlerts: (Boolean) -> Unit = {},
+    val setDataAlertGb: (Int) -> Unit = {},
     val setGamingMode: (Boolean) -> Unit = {},
+    val setDropAlerts: (Boolean) -> Unit = {},
+    val setAppLock: (Boolean) -> Unit = {},
+    val setTheme: (String) -> Unit = {},
     val unlockAdmin: (String) -> Unit = {},
     val lockAdmin: () -> Unit = {},
     val refreshPeers: () -> Unit = {},
     val kick: (String, Boolean) -> Unit = { _, _ -> },
+    val editPeer: (String, String?, String?, Double?, Boolean?) -> Unit = { _, _, _, _, _ -> },
+    val saveProfile: (String, String) -> Unit = { _, _ -> },
+    val pingServers: () -> Unit = {},
+    val selectServer: (String) -> Unit = {},
+    val loadApps: () -> Unit = {},
+    val setExcluded: (String, Boolean) -> Unit = { _, _ -> },
+    val applySplitTunnel: () -> Unit = {},
+    val checkUpdate: () -> Unit = {},
+    val downloadUpdate: () -> Unit = {},
+    val finishTour: () -> Unit = {},
 )
 
+sealed class Sheet {
+    data object Servers : Sheet()
+    data object Apps : Sheet()
+    data object Profile : Sheet()
+    data class EditPeer(val id: String) : Sheet()
+}
+
+/** Width class for the current window, so screens can lay out for phones, unfolded foldables and tablets. */
+data class Layout(val width: Dp, val pad: Dp, val wide: Boolean)
+
+val LocalLayout = compositionLocalOf { Layout(412.dp, 16.dp, false) }
+
 @Composable
-fun GhostScaffold(state: UiState, tab: Tab, onTab: (Tab) -> Unit, actions: GhostActions, reducedMotion: Boolean = rememberReducedMotion()) {
-    Box(
+fun GhostScaffold(
+    state: UiState,
+    tab: Tab,
+    onTab: (Tab) -> Unit,
+    actions: GhostActions,
+    reducedMotion: Boolean = rememberReducedMotion(),
+    initialSheet: Sheet? = null,
+) {
+    var sheet by remember { mutableStateOf(initialSheet) }
+    val mint = Ghost.Mint
+    val violet = Ghost.Violet
+    val tabs = buildList {
+        add(Tab.Home); add(Tab.Stats); add(Tab.Invite)
+        if (state.adminUnlocked) add(Tab.Admin)
+        add(Tab.Settings)
+    }
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Ghost.Ink)
             .drawBehind {
                 drawRect(Brush.verticalGradient(listOf(Ghost.Night, Ghost.Ink, Color(0xFF090A12))))
-                drawCircle(
-                    Brush.radialGradient(listOf(Ghost.Mint.copy(alpha = 0.16f), Color.Transparent), center = Offset(0f, size.height * 0.62f), radius = size.width * 0.9f),
-                    radius = size.width * 0.9f,
-                    center = Offset(0f, size.height * 0.62f),
-                )
-                drawCircle(
-                    Brush.radialGradient(listOf(Ghost.Violet.copy(alpha = 0.18f), Color.Transparent), center = Offset(size.width, size.height * 0.7f), radius = size.width * 0.9f),
-                    radius = size.width * 0.9f,
-                    center = Offset(size.width, size.height * 0.7f),
-                )
+                drawCircle(Brush.radialGradient(listOf(mint.copy(alpha = 0.16f), Color.Transparent), center = Offset(0f, size.height * 0.62f), radius = size.width * 0.9f), radius = size.width * 0.9f, center = Offset(0f, size.height * 0.62f))
+                drawCircle(Brush.radialGradient(listOf(violet.copy(alpha = 0.18f), Color.Transparent), center = Offset(size.width, size.height * 0.7f), radius = size.width * 0.9f), radius = size.width * 0.9f, center = Offset(size.width, size.height * 0.7f))
+                drawCircle(Brush.radialGradient(listOf(mint.copy(alpha = 0.10f), Color.Transparent), center = Offset(size.width * 0.8f, 0f), radius = size.width * 0.7f), radius = size.width * 0.7f, center = Offset(size.width * 0.8f, 0f))
             },
     ) {
-        // One phone column at any width. On a wide screen (an unfolded Fold, a tablet) it stays
-        // phone-sized in the middle instead of splitting into panes.
-        Column(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(Modifier.weight(1f).widthIn(max = 460.dp).fillMaxWidth()) {
-                AnimatedContent(
-                    targetState = tab,
-                    transitionSpec = { fadeIn(androidx.compose.animation.core.tween(220)) togetherWith fadeOut(androidx.compose.animation.core.tween(160)) },
-                    label = "tab",
-                ) { current ->
-                    when (current) {
-                        Tab.Home -> HomeScreen(state, actions, reducedMotion)
-                        Tab.Stats -> StatsScreen(state, actions)
-                        Tab.Invite -> InviteScreen(state, actions, onAdmin = { onTab(Tab.Admin) })
-                        Tab.Settings -> SettingsScreen(state, actions, onAdmin = { onTab(Tab.Admin) })
-                        Tab.Admin -> AdminScreen(state, actions)
+        // Fill the screen: padding grows with width, and only real tablets get a max width.
+        val pad = when {
+            maxWidth < 600.dp -> 16.dp
+            maxWidth < 840.dp -> 28.dp
+            else -> 36.dp
+        }
+        val layout = Layout(maxWidth, pad, maxWidth >= 600.dp)
+        val contentMax = if (maxWidth > 900.dp) 860.dp else Dp.Unspecified
+        val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        CompositionLocalProvider(LocalLayout provides layout) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+                    } else {
+                        val forward = tabs.indexOf(targetState) >= tabs.indexOf(initialState)
+                        (slideInHorizontally(tween(320)) { w -> if (forward) w / 6 else -w / 6 } + fadeIn(tween(260, delayMillis = 40)) + scaleIn(tween(320), initialScale = 0.98f)) togetherWith
+                            (slideOutHorizontally(tween(260)) { w -> if (forward) -w / 8 else w / 8 } + fadeOut(tween(180)))
+                    }
+                },
+                label = "tabs",
+            ) { current ->
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(start = pad, end = pad, top = top + 10.dp, bottom = bottom + 64.dp + 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(Modifier.widthIn(max = contentMax).fillMaxWidth()) {
+                        when (current) {
+                            Tab.Home -> HomeScreen(state, actions, reducedMotion) { sheet = Sheet.Servers }
+                            Tab.Stats -> StatsScreen(state, actions)
+                            Tab.Invite -> InviteScreen(state, actions) { onTab(Tab.Admin) }
+                            Tab.Settings -> SettingsScreen(state, actions, onAdmin = { onTab(Tab.Admin) }, open = { sheet = it })
+                            Tab.Admin -> AdminScreen(state, actions) { sheet = it }
+                        }
                     }
                 }
             }
-            BottomBar(tab, onTab, Modifier.widthIn(max = 460.dp))
+            GlassNav(
+                tab, tabs, onTab,
+                Modifier.align(Alignment.BottomCenter).padding(start = pad, end = pad, bottom = bottom + 14.dp),
+                reducedMotion,
+            )
+            SheetHost(sheet, state, actions, reducedMotion) { sheet = null }
         }
     }
 }
 
-// ---------------------------------------------------------------- Shared pieces
-
 @Composable
-private fun ScreenColumn(content: @Composable () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-    ) { content() }
-}
-
-@Composable
-fun AppHeader(pill: String? = null) {
+fun AppHeader(pill: String? = null, state: UiState? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, Ghost.Mint.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-        ) {
-            Image(painterResource(R.drawable.ghost_master), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Image(painterResource(R.drawable.ghost_master), contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
+        Spacer(Modifier.width(10.dp))
+        T("GhostVPN", 19.sp, Ghost.Cream, FontWeight.SemiBold, Modifier.weight(1f))
+        if (state != null && state.myName.isNotBlank()) {
+            Avatar(state.myAvatar, 30.dp)
+            Spacer(Modifier.width(8.dp))
         }
-        Spacer(Modifier.width(12.dp))
-        T("GhostVPN", 20.sp, Ghost.Cream, FontWeight.SemiBold)
-        Spacer(Modifier.weight(1f))
         if (pill != null) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Ghost.Mint)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-            ) { T(pill, 13.sp, Ghost.Ink, FontWeight.SemiBold) }
-        }
-    }
-}
-
-@Composable
-fun T(
-    text: String,
-    size: TextUnit = 15.sp,
-    color: Color = Ghost.Cream,
-    weight: FontWeight = FontWeight.Normal,
-    modifier: Modifier = Modifier,
-    align: TextAlign? = null,
-) {
-    Text(text, modifier = modifier, style = TextStyle(fontFamily = Ghost.font, fontSize = size, color = color, fontWeight = weight, textAlign = align ?: TextAlign.Start))
-}
-
-@Composable
-private fun Title(title: String, subtitle: String) {
-    Spacer(Modifier.height(14.dp))
-    T(title, 34.sp, Ghost.Cream, FontWeight.SemiBold)
-    T(subtitle, 15.sp, Ghost.Mute)
-    Spacer(Modifier.height(16.dp))
-}
-
-@Composable
-private fun Chip(text: String, lit: Boolean) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (lit) Ghost.Mint else Color(0x1FFFFFFF))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) { T(text, 13.sp, if (lit) Ghost.Ink else Ghost.Mute, FontWeight.Medium) }
-}
-
-@Composable
-fun UkFlag(size: androidx.compose.ui.unit.Dp = 24.dp) {
-    Canvas(Modifier.size(size).clip(CircleShape)) {
-        val w = this.size.width
-        val h = this.size.height
-        drawRect(Color(0xFF012169))
-        val white = Color.White
-        val red = Color(0xFFC8102E)
-        drawLine(white, Offset(0f, 0f), Offset(w, h), strokeWidth = w * 0.2f)
-        drawLine(white, Offset(w, 0f), Offset(0f, h), strokeWidth = w * 0.2f)
-        drawLine(red, Offset(0f, 0f), Offset(w, h), strokeWidth = w * 0.07f)
-        drawLine(red, Offset(w, 0f), Offset(0f, h), strokeWidth = w * 0.07f)
-        drawRect(white, Offset(w * 0.4f, 0f), Size(w * 0.2f, h))
-        drawRect(white, Offset(0f, h * 0.4f), Size(w, h * 0.2f))
-        drawRect(red, Offset(w * 0.44f, 0f), Size(w * 0.12f, h))
-        drawRect(red, Offset(0f, h * 0.44f), Size(w, h * 0.12f))
-    }
-}
-
-@Composable
-private fun Sparkline(values: List<Float>, modifier: Modifier, fill: Boolean = false) {
-    Canvas(modifier) {
-        val data = if (values.size < 2) List(24) { 0f } else values
-        val max = (data.maxOrNull() ?: 0f).coerceAtLeast(0.5f)
-        val step = size.width / (data.size - 1)
-        val path = Path()
-        data.forEachIndexed { i, v ->
-            val x = i * step
-            val y = size.height - (v / max) * size.height * 0.85f - size.height * 0.05f
-            if (i == 0) path.moveTo(x, y) else {
-                val px = (i - 1) * step
-                val py = size.height - (data[i - 1] / max) * size.height * 0.85f - size.height * 0.05f
-                path.cubicTo(px + step / 2, py, x - step / 2, y, x, y)
+            Box(Modifier.clip(RoundedCornerShape(50)).background(Ghost.Mint).padding(horizontal = 12.dp, vertical = 5.dp)) {
+                T(pill, 12.sp, Ghost.Ink, FontWeight.Bold)
             }
         }
-        if (fill) {
-            val area = Path().apply {
-                addPath(path)
-                lineTo(size.width, size.height)
-                lineTo(0f, size.height)
-                close()
-            }
-            drawPath(area, Brush.verticalGradient(listOf(Ghost.Mint.copy(alpha = 0.55f), Ghost.Violet.copy(alpha = 0.25f), Color.Transparent)))
-        }
-        drawPath(path, Brush.horizontalGradient(listOf(Ghost.Mint, Ghost.Violet)), style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
     }
 }
 
-fun mbps(bytesPerSecond: Long): String {
-    val value = bytesPerSecond * 8 / 1_000_000.0
-    return if (value >= 10) String.format(Locale.UK, "%.0f", value) else String.format(Locale.UK, "%.1f", value)
-}
-
-fun session(connectedAt: Long, now: Long = System.currentTimeMillis()): String {
-    if (connectedAt <= 0) return "00:00:00"
-    val s = ((now - connectedAt) / 1000).coerceAtLeast(0)
-    return String.format(Locale.UK, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
-}
-
-private fun bytesPair(value: Long): Pair<String, String> {
-    val parts = formatBytes(value).split(" ")
-    return (parts.getOrNull(0) ?: "0") to (parts.getOrNull(1) ?: "")
+/** Two columns on unfolded foldables and tablets, stacked on phones. */
+@Composable
+fun Adaptive2(first: @Composable ColumnScope.() -> Unit, second: @Composable ColumnScope.() -> Unit) {
+    val layout = LocalLayout.current
+    if (layout.width >= 720.dp) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(layout.pad * 0.6f), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f), content = first)
+            Column(Modifier.weight(1f), content = second)
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), content = first)
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth(), content = second)
+    }
 }
 
 // ---------------------------------------------------------------- Home
 
 @Composable
-fun HomeScreen(state: UiState, actions: GhostActions, reducedMotion: Boolean) {
+fun HomeScreen(state: UiState, actions: GhostActions, reducedMotion: Boolean, openServers: () -> Unit) {
+    val layout = LocalLayout.current
+    AppHeader("LONDON", state)
+    if (layout.width >= 720.dp) {
+        // Unfolded foldables and tablets: reaper on the left, live cards on the right.
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(layout.pad), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) { HomeHero(state, actions, reducedMotion) }
+            Column(Modifier.weight(1.15f).padding(top = 8.dp)) { HomeCards(state, actions, openServers) }
+        }
+    } else {
+        HomeHero(state, actions, reducedMotion)
+        Spacer(Modifier.height(14.dp))
+        HomeCards(state, actions, openServers)
+    }
+}
+
+@Composable
+private fun HomeHero(state: UiState, actions: GhostActions, reducedMotion: Boolean) {
+    val layout = LocalLayout.current
     val connected = state.connected
-    val busy = state.phase == Phase.Connecting || state.enrolling
-    ScreenColumn {
-        AppHeader(pill = "LONDON")
+    val busy = state.phase == Phase.Connecting || state.phase == Phase.Disconnecting || state.enrolling || state.reconnecting
+    val haptic = LocalHapticFeedback.current
+    val title = when {
+        state.reconnecting -> "Reconnecting"
+        connected -> "You're in"
+        state.enrolling -> "Setting up"
+        state.phase == Phase.Connecting -> "Connecting"
+        state.phase == Phase.Disconnecting -> "Going quiet"
+        state.phase == Phase.Error || state.setupError != null -> "Not connected"
+        else -> "Standing by"
+    }
+    val subtitle = when {
+        state.reconnecting -> "The connection dropped. Bringing it back…"
+        connected -> if (state.autoConnect) "Connected automatically" else "Connected"
+        state.enrolling -> "Joining the London server"
+        state.phase == Phase.Connecting -> "Opening the tunnel"
+        state.setupError != null -> state.setupError
+        state.message != null && state.phase == Phase.Error -> state.message
+        else -> "Tap the reaper to connect"
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedContent(title, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "title") {
+            T(it, 36.sp, Ghost.Cream, FontWeight.SemiBold, align = TextAlign.Center)
+        }
+        T(subtitle, 15.sp, Ghost.Mute, align = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
-        val title = when {
-            connected -> "You're in"
-            state.enrolling -> "Setting up"
-            state.phase == Phase.Connecting -> "Connecting"
-            state.phase == Phase.Disconnecting -> "Going quiet"
-            state.setupError != null -> "Couldn't connect"
-            else -> "Standing by"
-        }
-        val subtitle = when {
-            connected && state.autoConnect -> "Connected automatically"
-            connected -> "Connected"
-            state.enrolling -> "Linking this phone to GhostVPN London"
-            state.phase == Phase.Connecting -> "Opening the tunnel"
-            state.setupError != null -> state.setupError
-            !state.serverReady && !state.hasProfile -> "This build isn't linked to the server yet"
-            else -> "Tap the reaper to connect"
-        }
-        AnimatedContent(targetState = title, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "title", modifier = Modifier.fillMaxWidth()) {
-            T(it, 40.sp, Ghost.Cream, FontWeight.SemiBold, Modifier.fillMaxWidth(), TextAlign.Center)
-        }
-        T(subtitle, 15.sp, if (state.setupError != null && !connected) Ghost.Warn else Ghost.Mint, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            ReaperOrb(on = connected, busy = busy, onClick = actions.toggle, reducedMotion = reducedMotion)
-        }
-        Spacer(Modifier.height(10.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .then(if (connected) Modifier.glass(16.dp, strong = true) else Modifier.clip(RoundedCornerShape(16.dp)).background(Ghost.mintViolet))
-                .clickable(onClick = actions.toggle),
-            contentAlignment = Alignment.Center,
-        ) {
-            T(
-                when {
-                    busy -> "Connecting…"
-                    state.phase == Phase.Disconnecting -> "Disconnecting…"
-                    connected -> "Disconnect"
-                    state.setupError != null -> "Try again"
-                    else -> "Connect"
-                },
-                17.sp,
-                if (connected) Ghost.Cream else Ghost.Ink,
-                FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().glass(16.dp).padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-            UkFlag()
-            Spacer(Modifier.width(10.dp))
-            T(state.location, 16.sp, Ghost.Cream, modifier = Modifier.weight(1f))
-            T(if (connected && state.pingMs != null) "${state.pingMs} ms" else "—", 16.sp, Ghost.Mint, FontWeight.Medium)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip(if (connected && state.ipHidden != false) "IP Hidden" else "IP Visible", connected && state.ipHidden != false)
-            Chip(if (state.ghostMode) "Ghost Mode On" else "Ghost Mode Off", state.ghostMode)
-            Chip(if (state.killSwitch) "Kill switch On" else "Kill switch Off", state.killSwitch)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth().glass(16.dp).clickable(onClick = actions.leakCheck).padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            T("Leak check", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
-            if (state.leakChecking) {
-                T("Checking…", 14.sp, Ghost.Mute)
-            } else {
-                Tick(state.ipHidden, "IP hidden")
-                Spacer(Modifier.width(12.dp))
-                Tick(state.dnsHidden, "DNS hidden")
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().glass(16.dp).padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                T("Live speed", 16.sp, Ghost.Cream, FontWeight.Medium)
-                Spacer(Modifier.width(14.dp))
-                Sparkline(state.history, Modifier.weight(1f).height(28.dp))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth()) {
-                MiniStat("SESSION", session(state.connectedAt), "", Modifier.weight(1.25f))
-                val (amount, unit) = bytesPair(state.sessionBytes)
-                MiniStat("DATA", amount, unit, Modifier.weight(1f))
-                MiniStat("DOWN", if (connected) mbps(state.downBps) else "—", if (connected) "Mbps" else "", Modifier.weight(1f))
-                MiniStat("PING", state.pingMs?.toString() ?: "—", if (state.pingMs != null) "ms" else "", Modifier.weight(0.8f))
-            }
-        }
+        val orb = if (layout.wide) 280.dp else 236.dp
+        ReaperOrb(on = connected, busy = busy, onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); actions.toggle() }, size = orb, reducedMotion = reducedMotion)
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            T(state.blocked?.let { String.format(Locale.UK, "%,d", it) } ?: "—", 14.sp, Ghost.Cream, FontWeight.SemiBold)
-            T(" ads & trackers blocked   ", 14.sp, Ghost.Mute)
-            T(state.queries?.let { String.format(Locale.UK, "%,d", it) } ?: "—", 14.sp, Ghost.Cream, FontWeight.SemiBold)
-            T(" lookups", 14.sp, Ghost.Mute)
+        val label = when {
+            connected -> "Disconnect"
+            busy -> "Please wait"
+            !state.hasProfile -> "Set up and connect"
+            else -> "Connect"
         }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun Tick(ok: Boolean?, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(16.dp).clip(CircleShape).background(
-                when (ok) {
-                    true -> Color(0xFF34D399)
-                    false -> Ghost.Warn
-                    null -> Color(0x33FFFFFF)
-                },
-            ),
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
+                .then(if (connected) Modifier.glass(16.dp) else Modifier.background(Ghost.mintViolet))
+                .clickable(enabled = !busy, role = Role.Button) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); actions.toggle() },
             contentAlignment = Alignment.Center,
-        ) {
-            Icon(if (ok == false) Icons.Filled.Warning else Icons.Filled.Check, null, tint = Ghost.Ink, modifier = Modifier.size(11.dp))
-        }
-        Spacer(Modifier.width(5.dp))
-        T(label, 13.sp, Ghost.Mute)
+        ) { T(label, 17.sp, if (connected) Ghost.Cream else Ghost.Ink, FontWeight.SemiBold) }
     }
 }
 
 @Composable
-private fun MiniStat(label: String, value: String, unit: String, modifier: Modifier) {
-    Column(modifier) {
-        T(label, 11.sp, Ghost.Faint, FontWeight.Medium)
-        Row(verticalAlignment = Alignment.Bottom) {
-            T(value, 17.sp, Ghost.Cream, FontWeight.SemiBold)
-            if (unit.isNotBlank()) T(" $unit", 12.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 2.dp))
+private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> Unit) {
+    val layout = LocalLayout.current
+    val connected = state.connected
+    if (connected && !state.tourDone) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(18.dp, strong = true).padding(16.dp)) {
+            T("Welcome to GhostVPN", 17.sp, Ghost.Cream, FontWeight.SemiBold)
+            T("You're hidden behind London. Add the widget or the quick-settings tile for one-tap control, pick a reaper colour in Settings, and invite friends from Invite.", 14.sp, Ghost.Mute)
+            Spacer(Modifier.height(8.dp))
+            SmallButton("Got it", primary = true) { actions.finishTour() }
         }
+    }
+    // Location, with live ping and a connection-quality indicator. Tap for the server picker.
+    Row(
+        Modifier.fillMaxWidth().glass(18.dp).clickable(role = Role.Button, onClick = openServers).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        UkFlag(30.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            T(state.location, 16.sp, Ghost.Cream, FontWeight.Medium)
+            T(if (connected) state.quality.label + " connection" else "Tap to see locations", 13.sp, Ghost.Mute)
+        }
+        if (connected) QualityBars(state.quality.bars)
+        Spacer(Modifier.width(10.dp))
+        T(if (connected && state.pingMs != null) "${state.pingMs} ms" else "—", 16.sp, Ghost.Mint, FontWeight.Medium)
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val ipLabel = when {
+            !connected -> "IP Visible"
+            state.ipHidden == false -> "IP Visible"
+            state.ipHidden == null -> "Checking IP…"
+            else -> "IP Hidden"
+        }
+        Chip(ipLabel, connected && state.ipHidden != false)
+        Chip(if (state.ghostMode) "Ghost Mode On" else "Ghost Mode Off", state.ghostMode)
+        Chip(if (state.killSwitch) "Kill switch On" else "Kill switch Off", state.killSwitch)
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(
+        Modifier.fillMaxWidth().glass(16.dp).clickable(enabled = connected, role = Role.Button) { actions.leakCheck() }.padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        T(if (state.leakChecking) "Checking…" else "Leak check", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+        Tick(if (connected) state.ipHidden else null, "IP hidden")
+        Spacer(Modifier.width(12.dp))
+        Tick(if (connected) state.dnsHidden else null, "DNS hidden")
+    }
+    Spacer(Modifier.height(10.dp))
+    Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("Live speed", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+            T(if (connected) "${mbps(state.downBps)} Mbps" else "", 14.sp, Ghost.Mint, FontWeight.Medium)
+        }
+        Sparkline(if (connected) state.history else emptyList(), Modifier.fillMaxWidth().height(if (layout.wide) 90.dp else 70.dp).padding(vertical = 8.dp), fill = true)
+        Row(Modifier.fillMaxWidth()) {
+            val (amount, unit) = bytesPair(state.sessionBytes)
+            MiniStat("SESSION", if (connected) session(state.connectedAt) else "00:00:00", "", Modifier.weight(1.2f))
+            MiniStat("DATA", if (connected) amount else "0", if (connected) unit else "B", Modifier.weight(1f))
+            MiniStat("DOWN", if (connected) mbps(state.downBps) else "—", if (connected) "Mbps" else "", Modifier.weight(1f))
+            MiniStat("PING", if (connected) state.pingMs?.toString() ?: "—" else "—", if (connected && state.pingMs != null) "ms" else "", Modifier.weight(0.8f))
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        T(count(state.blocked), 14.sp, Ghost.Cream, FontWeight.SemiBold)
+        T(" ads & trackers blocked   ", 14.sp, Ghost.Mute)
+        T(count(state.queries), 14.sp, Ghost.Cream, FontWeight.SemiBold)
+        T(" lookups", 14.sp, Ghost.Mute)
     }
 }
 
@@ -433,373 +386,326 @@ private fun MiniStat(label: String, value: String, unit: String, modifier: Modif
 
 @Composable
 fun StatsScreen(state: UiState, actions: GhostActions) {
-    ScreenColumn {
-        AppHeader()
-        Title("Usage", "This session")
-        val alertBytes = state.dataAlertGb * 1_000_000_000L
-        val fraction = (state.monthBytes.toFloat() / alertBytes).coerceIn(0f, 1f)
-        if (state.dataAlerts) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0x1AFFFFFF))
-                    .border(1.dp, Brush.horizontalGradient(listOf(Ghost.Mint, Ghost.Violet)), RoundedCornerShape(14.dp)),
-            ) {
-                Box(Modifier.fillMaxWidth(fraction.coerceAtLeast(0.04f)).height(40.dp).background(Brush.horizontalGradient(listOf(Ghost.Mint.copy(alpha = 0.85f), Ghost.Mint.copy(alpha = 0.35f)))))
-                Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Warning, null, tint = Ghost.Ink, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    T("Data alert", 15.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
-                    T("${formatBytes(state.monthBytes)} of ${state.dataAlertGb} GB", 14.sp, Ghost.Cream)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        Column(Modifier.fillMaxWidth().glass(20.dp, strong = true).padding(16.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                val (amount, unit) = bytesPair(state.sessionBytes)
-                T("$amount $unit", 30.sp, Ghost.Cream, FontWeight.SemiBold)
-                T(" used", 15.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 4.dp))
-                Spacer(Modifier.weight(1f))
-                T(session(state.connectedAt), 26.sp, Ghost.Cream, FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(10.dp))
-            Sparkline(state.history, Modifier.fillMaxWidth().height(130.dp), fill = true)
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("DOWN", formatBytes(state.rx), Modifier.weight(1f))
-            Tile("UP", formatBytes(state.tx), Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("PING", state.pingMs?.let { "$it ms" } ?: "—", Modifier.weight(1f))
-            Tile("BLOCKED", state.blocked?.let { String.format(Locale.UK, "%,d", it) } ?: "—", Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().glass(16.dp).padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            T(state.queries?.let { String.format(Locale.UK, "%,d", it) } ?: "—", 20.sp, Ghost.Cream, FontWeight.SemiBold)
-            T("  DNS lookups checked", 15.sp, Ghost.Mute, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.KeyboardArrowRight, null, tint = Ghost.Mute)
-        }
-        Spacer(Modifier.height(10.dp))
-        Column(
-            Modifier.fillMaxWidth().glass(16.dp).border(1.dp, Ghost.Mint.copy(alpha = 0.35f), RoundedCornerShape(16.dp)).clickable(onClick = actions.speedTest).padding(14.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Gauge()
-                Spacer(Modifier.width(8.dp))
-                T(if (state.speedRunning) "Speed test · running" else "Speed test", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
-                if (state.gamingMode) T("Gaming mode", 12.sp, Ghost.Mint, FontWeight.Medium)
-                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Ghost.Mute)
-            }
-            Spacer(Modifier.height(6.dp))
-            if (state.speedDown == null && !state.speedRunning) {
-                T("Tap to test through the tunnel", 14.sp, Ghost.Mute)
-            } else {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    T(state.speedDown?.let { String.format(Locale.UK, "%.1f", it) } ?: "…", 24.sp, Ghost.Cream, FontWeight.SemiBold)
-                    T(" Mbps down  ", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 3.dp))
-                    T(state.speedUp?.let { String.format(Locale.UK, "%.1f", it) } ?: "…", 24.sp, Ghost.Cream, FontWeight.SemiBold)
-                    T(" Mbps up  ", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 3.dp))
-                    T(state.speedPing?.let { "$it" } ?: "…", 24.sp, Ghost.Cream, FontWeight.SemiBold)
-                    T(" ms", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 3.dp))
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().glass(16.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            UkFlag(28.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                T(state.location, 15.sp, Ghost.Cream)
-                T(state.pingMs?.let { "$it ms" } ?: "—", 13.sp, Ghost.Mute)
-            }
-            Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0x26FFFFFF)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                T(if (state.connected) "IP Hidden" else "Offline", 13.sp, Ghost.Cream, FontWeight.Medium)
-            }
+    val layout = LocalLayout.current
+    AppHeader()
+    Title("Usage", "This session and your history")
+    val alertBytes = state.dataAlertGb * 1_000_000_000L
+    Column(Modifier.fillMaxWidth().glass(16.dp).padding(14.dp)) {
+        Row {
+            T(if (state.dataAlerts) "Data alert" else "Data alerts off", 14.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+            T("${formatBytes(state.monthBytes)} of ${state.dataAlertGb} GB", 13.sp, Ghost.Mute)
         }
         Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x1FFFFFFF))) {
+            Box(Modifier.fillMaxWidth((state.monthBytes.toFloat() / alertBytes.coerceAtLeast(1)).coerceIn(0f, 1f)).height(6.dp).background(Ghost.mintViolet))
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            val (amount, unit) = bytesPair(state.sessionBytes)
+            T(amount, 34.sp, Ghost.Cream, FontWeight.SemiBold)
+            T(" $unit used", 14.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 6.dp).weight(1f))
+            T(session(state.connectedAt), 20.sp, Ghost.Cream, FontWeight.Medium)
+        }
+        Sparkline(if (state.connected) state.history else emptyList(), Modifier.fillMaxWidth().height(110.dp).padding(top = 10.dp), fill = true)
+    }
+    Spacer(Modifier.height(10.dp))
+    val tiles = listOf(
+        "DOWN" to formatBytes(state.rx), "UP" to formatBytes(state.tx),
+        "PING" to (state.pingMs?.let { "$it ms" } ?: "—"), "BLOCKED" to count(state.blocked),
+    )
+    if (layout.wide) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { tiles.forEach { Tile(it.first, it.second, Modifier.weight(1f)) } }
+    } else {
+        tiles.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { Tile(it.first, it.second, Modifier.weight(1f)) } }
+        }
+    }
+    SectionLabel("History")
+    var monthly by rememberSaveable { mutableIntStateOf(0) }
+    Adaptive2(
+        {
+            Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T("Data on this phone", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+                    Segmented(listOf("Daily", "Monthly"), monthly) { monthly = it }
+                }
+                Spacer(Modifier.height(10.dp))
+                val series = if (monthly == 1) state.usageMonthly else state.usageDaily
+                val total = series.sumOf { it.second }
+                T("${formatBytes(total)} ${if (monthly == 1) "in 6 months" else "in 14 days"}", 13.sp, Ghost.Mute)
+                BarChart(
+                    series.map { it.second },
+                    series.map { if (monthly == 1) monthName(it.first) else it.first.takeLast(2) },
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    labelEvery = if (monthly == 1) 1 else 2,
+                )
+            }
+        },
+        {
+            Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T("Ads & trackers blocked", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+                    T("whole server", 12.sp, Ghost.Faint)
+                }
+                T("Last 24 hours: ${count(state.blockedSeries.sum().toLong())}", 13.sp, Ghost.Mute)
+                Sparkline(state.blockedSeries.map { it.toFloat() }, Modifier.fillMaxWidth().height(60.dp).padding(vertical = 8.dp), fill = true)
+                BarChart(state.adsDaily.map { it.second }, state.adsDaily.map { it.first.takeLast(2) }, Modifier.fillMaxWidth(), labelEvery = 2)
+            }
+        },
+    )
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().glass(16.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(count(state.queries), 20.sp, Ghost.Cream, FontWeight.SemiBold)
+        T("  DNS lookups checked", 14.sp, Ghost.Mute, modifier = Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(10.dp))
+    Column(Modifier.fillMaxWidth().glass(18.dp).clickable(enabled = state.connected && !state.speedRunning, role = Role.Button) { actions.speedTest() }.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T(if (state.speedRunning) "Testing…" else "Speed test", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+            T(if (state.connected) "Tap to run" else "Connect first", 13.sp, Ghost.Mute)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            T(state.speedDown?.let { String.format(Locale.UK, "%.1f", it) } ?: "—", 26.sp, Ghost.Cream, FontWeight.SemiBold)
+            T(" Mbps down   ", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 4.dp))
+            T(state.speedUp?.let { String.format(Locale.UK, "%.1f", it) } ?: "—", 26.sp, Ghost.Cream, FontWeight.SemiBold)
+            T(" Mbps up   ", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 4.dp))
+            T(state.speedPing?.toString() ?: "—", 26.sp, Ghost.Cream, FontWeight.SemiBold)
+            T(" ms", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 4.dp))
+        }
     }
 }
 
-@Composable
-private fun Gauge() {
-    Canvas(Modifier.size(18.dp)) {
-        drawArc(Ghost.Mint, 150f, 240f, false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-        drawLine(Ghost.Mint, center, Offset(size.width * 0.8f, size.height * 0.3f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun Tile(label: String, value: String, modifier: Modifier) {
-    Column(modifier.glass(16.dp, strong = true).padding(14.dp)) {
-        T(label, 12.sp, Ghost.Mute, FontWeight.Medium)
-        T(value, 24.sp, Ghost.Cream, FontWeight.SemiBold)
-    }
+private fun monthName(key: String): String {
+    val month = key.takeLast(2).toIntOrNull() ?: return key
+    return listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec").getOrElse(month - 1) { key }
 }
 
 // ---------------------------------------------------------------- Invite
 
-fun qrBitmap(text: String, size: Int = 512): Bitmap {
-    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 1))
-    val pixels = IntArray(size * size) { i -> if (matrix[i % size, i / size]) 0xFF0B0C14.toInt() else 0xFFF4F7FB.toInt() }
-    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
-}
-
 @Composable
 fun InviteScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit) {
-    val qr = remember { qrBitmap(DOWNLOAD_LINK).asImageBitmap() }
-    ScreenColumn {
-        AppHeader()
-        Title("Invite friends", "A private tunnel for you and a few friends.")
-        Column(Modifier.fillMaxWidth().glass(22.dp, strong = true).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(220.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFFF4F7FB)).padding(12.dp)) {
-                Image(qr, "Download link QR code", modifier = Modifier.fillMaxSize())
-            }
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x1FFFFFFF)).padding(horizontal = 12.dp, vertical = 12.dp)) {
-                T(DOWNLOAD_LINK.removePrefix("https://"), 13.sp, Ghost.Cream)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable(onClick = actions.copyLink), contentAlignment = Alignment.Center) {
-                    T("Copy link", 16.sp, Ghost.Cream, FontWeight.Medium)
-                }
-                Row(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(50)).background(Ghost.Mint).clickable(onClick = actions.shareLink), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Icon(Icons.Filled.Share, null, tint = Ghost.Ink, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    T("Share", 16.sp, Ghost.Ink, FontWeight.SemiBold)
-                }
-            }
+    val layout = LocalLayout.current
+    AppHeader()
+    Title("Invite friends", "A private tunnel for you and a few friends.")
+    val qr = remember { qrBitmap(DOWNLOAD_LINK, 600).asImageBitmap() }
+    Column(Modifier.fillMaxWidth().glass(22.dp).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(if (layout.wide) 260.dp else 220.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(10.dp)) {
+            Image(qr, contentDescription = "QR code for the GhostVPN download page", modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(Ghost.Mint))
-            Spacer(Modifier.width(8.dp))
-            val n = state.online
-            T(if (n == null) "Friends online: —" else if (n == 1) "1 device online" else "$n devices online", 15.sp, Ghost.Mute)
-        }
-        Spacer(Modifier.height(14.dp))
-        T("They scan it, install GhostVPN and open it. It links itself to London and connects. Nothing else to set up.", 14.sp, Ghost.Faint, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().glass(16.dp).clickable(onClick = onAdmin).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Person, null, tint = Ghost.Mint)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                T("Manage friends", 16.sp, Ghost.Cream, FontWeight.Medium)
-                T("See who's online, kick or block a device", 13.sp, Ghost.Mute)
-            }
-            Icon(Icons.Filled.KeyboardArrowRight, null, tint = Ghost.Mute)
+        Box(Modifier.fillMaxWidth().glass(12.dp).padding(12.dp)) { T(DOWNLOAD_LINK.removePrefix("https://"), 13.sp, Ghost.Mute, maxLines = 1) }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton("Copy link", Modifier.weight(1f)) { actions.copyLink() }
+            SmallButton("Share", Modifier.weight(1f), primary = true) { actions.shareLink() }
         }
     }
+    Spacer(Modifier.height(14.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(Ghost.Mint))
+        Spacer(Modifier.width(8.dp))
+        val n = state.online
+        T(if (n == null) "Friends online: —" else if (n == 1) "1 device online" else "$n devices online", 15.sp, Ghost.Mute)
+    }
+    Spacer(Modifier.height(8.dp))
+    T("They scan it, install GhostVPN and open it. It links itself to London and connects. Nothing else to set up.", 14.sp, Ghost.Faint, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    Spacer(Modifier.height(14.dp))
+    NavRow("Manage friends", if (state.adminUnlocked) "Admin" else "Locked", onClick = onAdmin)
 }
 
 // ---------------------------------------------------------------- Settings
 
 @Composable
-fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit) {
-    ScreenColumn {
-        AppHeader()
-        Title("Settings", "Protection that starts itself")
-        Toggle("Auto-connect", "Connect as soon as you open the app.", state.autoConnect, actions.setAutoConnect)
-        Toggle("Public Wi-Fi", "Auto-connect when you join a Wi-Fi network.", state.publicWifi, actions.setPublicWifi)
-        Toggle("Kill switch", "Block all traffic if the connection drops.", state.killSwitch, actions.setKillSwitch)
-        Toggle("Ghost Mode", "Ad blocking, leak check and kill switch together.", state.ghostMode, actions.setGhostMode)
-        Toggle("Block ads and trackers", "Keep ads and trackers on the doorstep.", state.adBlock, actions.setAdBlock)
-        Toggle("Start on boot", "Open GhostVPN when this device starts.", state.startOnBoot, actions.setStartOnBoot)
-        Toggle("Data alerts", "Notify me at ${state.dataAlertGb} GB a month.", state.dataAlerts, actions.setDataAlerts)
-        Toggle("Gaming mode", "Smaller packets for steadier game ping.", state.gamingMode, actions.setGamingMode)
-        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).glass(16.dp).clickable(onClick = onAdmin).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Lock, null, tint = Ghost.Mint, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            T("Admin", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
-            T(if (state.adminUnlocked) "Unlocked" else "Locked", 13.sp, Ghost.Mute)
-            Icon(Icons.Filled.KeyboardArrowRight, null, tint = Ghost.Mute)
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x14FFFFFF)).padding(14.dp)) {
-            T(if (state.connected) "IP Hidden" else "Not connected", 15.sp, Ghost.Cream, FontWeight.SemiBold, Modifier.weight(1f))
-            T(state.location, 15.sp, Ghost.Mute)
-        }
-        Spacer(Modifier.height(8.dp))
+fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit, open: (Sheet) -> Unit) {
+    AppHeader()
+    Title("Settings", "Protection that starts itself")
+    Adaptive2(
+        {
+            NavRow("Your profile", state.myName.ifBlank { "Set a name" }, leading = { Avatar(state.myAvatar, 32.dp) }) { open(Sheet.Profile) }
+            NavRow("Location", "London · ${state.servers.firstOrNull()?.pingMs?.let { "$it ms" } ?: "—"}", leading = { UkFlag(28.dp) }) { open(Sheet.Servers) }
+            SectionLabel("Reaper colour")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostTheme.entries.forEach { theme ->
+                    val on = state.theme == theme.id
+                    Column(
+                        Modifier.weight(1f).glass(16.dp, strong = on)
+                            .then(if (on) Modifier.border(1.5.dp, theme.accent, RoundedCornerShape(16.dp)) else Modifier)
+                            .clickable(role = Role.RadioButton) { actions.setTheme(theme.id) }
+                            .semantics { contentDescription = "${theme.label} theme" + if (on) ", selected" else "" }
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(Brush.linearGradient(listOf(theme.accent, theme.second))))
+                        Spacer(Modifier.height(6.dp))
+                        T(theme.label, 14.sp, if (on) theme.accent else Ghost.Mute, FontWeight.Medium)
+                    }
+                }
+            }
+            SectionLabel("Connection")
+            Toggle("Auto-connect", "Connect as soon as you open the app.", state.autoConnect, actions.setAutoConnect)
+            Toggle("Public Wi-Fi", "Auto-connect when you join a Wi-Fi network.", state.publicWifi, actions.setPublicWifi)
+            Toggle("Reconnect alerts", "Tell me when the tunnel drops and when it's back.", state.dropAlerts, actions.setDropAlerts)
+            Toggle("Gaming mode", "Smaller packets for steadier game ping.", state.gamingMode, actions.setGamingMode)
+            NavRow("Split tunnelling", if (state.excludedApps.isEmpty()) "All apps protected" else "${state.excludedApps.size} skip the VPN") { open(Sheet.Apps) }
+        },
+        {
+            SectionLabel("Protection")
+            Toggle("Kill switch", "Block all traffic if the connection drops.", state.killSwitch, actions.setKillSwitch)
+            Toggle("Ghost Mode", "Ad blocking, leak check and kill switch together.", state.ghostMode, actions.setGhostMode)
+            Toggle("Block ads and trackers", "Keep ads and trackers on the doorstep.", state.adBlock, actions.setAdBlock)
+            Toggle("Start on boot", "Open GhostVPN when this device starts.", state.startOnBoot, actions.setStartOnBoot)
+            Toggle("App lock", "Fingerprint, face or PIN before Settings and Admin.", state.appLock, actions.setAppLock)
+            SectionLabel("Data")
+            Toggle("Data alerts", "Notify me at ${state.dataAlertGb} GB a month.", state.dataAlerts, actions.setDataAlerts)
+            if (state.dataAlerts) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 10, 25, 50, 100).forEach { gb ->
+                        Box(Modifier.clip(RoundedCornerShape(50)).clickable { actions.setDataAlertGb(gb) }) { Chip("$gb GB", state.dataAlertGb == gb) }
+                    }
+                }
+            }
+            SectionLabel("App")
+            UpdateCard(state, actions)
+            NavRow("Admin", if (state.deviceAdmin) "This device is an admin" else if (state.adminUnlocked) "Unlocked" else "Locked", leading = { Crown(Ghost.Mint, state.adminUnlocked) }, onClick = onAdmin)
+        },
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth().glass(16.dp).padding(16.dp)) {
+        T(if (state.connected && state.ipHidden != false) "IP Hidden" else "IP Visible", 15.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
+        T("GhostVPN ${state.version}", 14.sp, Ghost.Mute)
     }
 }
 
 @Composable
-private fun Toggle(title: String, body: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp).glass(16.dp).clickable { onChange(!on) }.padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            T(title, 16.sp, Ghost.Cream, FontWeight.Medium)
-            T(body, 13.sp, Ghost.Mute)
+private fun UpdateCard(state: UiState, actions: GhostActions) {
+    val u = state.update
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(16.dp).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T("Updates", 16.sp, Ghost.Cream, FontWeight.Medium)
+                T(
+                    when {
+                        u.checking -> "Checking GitHub…"
+                        u.progress != null && u.progress < 1f -> "Downloading ${(u.progress * 100).toInt()}%"
+                        u.progress == 1f -> "Opening the installer…"
+                        u.latest != null -> "Version ${u.latest.version} is ready"
+                        u.upToDate -> "You're on the latest (${state.version})"
+                        u.error != null -> u.error
+                        else -> "Version ${state.version}"
+                    },
+                    13.sp, if (u.error != null) Ghost.Warn else Ghost.Mute,
+                )
+            }
+            if (u.latest != null && u.progress == null) {
+                SmallButton("Update", primary = true) { actions.downloadUpdate() }
+            } else {
+                SmallButton("Check", enabled = !u.checking && u.progress == null) { actions.checkUpdate() }
+            }
         }
-        GhostSwitch(on)
-    }
-}
-
-@Composable
-private fun GhostSwitch(on: Boolean) {
-    val knob by androidx.compose.animation.core.animateDpAsState(if (on) 28.dp else 2.dp, label = "knob")
-    Box(
-        Modifier
-            .width(56.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(50))
-            .background(if (on) Ghost.Mint else Color(0x33FFFFFF)),
-    ) {
-        T(if (on) "ON" else "OFF", 11.sp, if (on) Ghost.Ink else Ghost.Mute, FontWeight.SemiBold, Modifier.align(if (on) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 8.dp))
-        Box(Modifier.padding(start = knob, top = 2.dp).size(24.dp).clip(CircleShape).background(if (on) Ghost.Ink else Ghost.Cream))
+        if (u.progress != null) {
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x1FFFFFFF))) {
+                Box(Modifier.fillMaxWidth(u.progress).height(6.dp).background(Ghost.mintViolet))
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------- Admin
 
 @Composable
-fun AdminScreen(state: UiState, actions: GhostActions) {
+fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
+    val layout = LocalLayout.current
     var token by rememberSaveable { mutableStateOf("") }
-    ScreenColumn {
-        AppHeader()
-        Title("Admin", "Your private network")
-        if (!state.adminUnlocked) {
-            Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
-                T("Paste the admin token from your server's credentials file to manage devices.", 14.sp, Ghost.Mute)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    placeholder = { T("Admin token", 15.sp, Ghost.Faint) },
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Ghost.Cream, unfocusedTextColor = Ghost.Cream, focusedBorderColor = Ghost.Mint, unfocusedBorderColor = Color(0x40FFFFFF), cursorColor = Ghost.Mint),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(50)).background(Ghost.Mint).clickable { actions.unlockAdmin(token); token = "" }, contentAlignment = Alignment.Center) {
-                    T("Unlock", 16.sp, Ghost.Ink, FontWeight.SemiBold)
-                }
-            }
-            return@ScreenColumn
+    AppHeader()
+    Title("Admin", "Your private network")
+    if (!state.adminUnlocked) {
+        Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
+            T("Your own devices unlock this automatically once you're promoted. Otherwise, paste the admin token from the server's credentials file.", 14.sp, Ghost.Mute)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = token, onValueChange = { token = it }, singleLine = true,
+                placeholder = { T("Admin token", 14.sp, Ghost.Faint) },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Ghost.Cream, unfocusedTextColor = Ghost.Cream, focusedBorderColor = Ghost.Mint, unfocusedBorderColor = Color(0x33FFFFFF), cursorColor = Ghost.Mint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            SmallButton("Unlock", primary = true, enabled = token.trim().length >= 8) { actions.unlockAdmin(token) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val online = state.peers.count { it.online }
-            Pill("$online", "online", Modifier.weight(1f))
-            val (amount, unit) = bytesPair(state.peers.sumOf { it.bytes })
-            Pill("$amount $unit", "total", Modifier.weight(1.2f))
-            Pill("London", "", Modifier.weight(1f))
+        return
+    }
+    val online = state.peers.count { it.online }
+    val total = state.peers.sumOf { it.bytes }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val (amount, unit) = bytesPair(total)
+        Pill("$online", "online", Modifier.weight(1f))
+        Pill("$amount $unit", "total", Modifier.weight(1.2f))
+        Pill("London", "", Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(10.dp))
+    if (state.deviceAdmin) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(14.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Lock, null, tint = Ghost.Mint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            T("Unlocked by this device's key. No token needed.", 13.sp, Ghost.Mute)
         }
-        Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().glass(18.dp)) {
-            if (state.peers.isEmpty()) {
-                T(if (state.adminBusy) "Loading…" else state.adminError ?: "No devices yet.", 14.sp, Ghost.Mute, modifier = Modifier.padding(16.dp))
-            }
-            state.peers.forEachIndexed { index, peer ->
-                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Person, null, tint = Ghost.Mute, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
+    }
+    Column(Modifier.fillMaxWidth().glass(18.dp).padding(vertical = 4.dp)) {
+        if (state.peers.isEmpty()) T(state.adminError ?: if (state.adminBusy) "Loading…" else "No devices yet.", 14.sp, Ghost.Mute, modifier = Modifier.padding(16.dp))
+        state.peers.forEachIndexed { index, peer ->
+            if (index > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Color(0x12FFFFFF)))
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(Sheet.EditPeer(peer.clientId)) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(peer.avatar, 38.dp, ring = peer.online)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        T(peer.name, 15.sp, Ghost.Cream, FontWeight.Medium)
-                        T(
-                            "${formatBytes(peer.bytes)} · " + when {
-                                peer.blocked -> "Blocked"
-                                peer.online -> "Connected"
-                                else -> "Offline"
-                            },
-                            12.sp,
-                            if (peer.online) Ghost.Mint else Ghost.Mute,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            T(peer.title, 16.sp, Ghost.Cream, FontWeight.Medium, maxLines = 1)
+                            if (peer.admin) { Spacer(Modifier.width(6.dp)); Crown(Ghost.Mint, true) }
+                        }
+                        val role = when { peer.you -> "You"; peer.admin -> "Admin"; else -> "Friend" }
+                        val status = when { peer.capped -> "Capped"; peer.blocked -> "Blocked"; peer.online -> "Connected"; else -> "Offline" }
+                        T("$role · ${formatBytes(peer.monthBytes)} this month · $status", 13.sp, if (peer.online) Ghost.Mint else Ghost.Mute, maxLines = 1)
                     }
-                    if (!peer.blocked && peer.clientId.isNotBlank()) {
+                    if (!peer.you && layout.wide) {
                         SmallButton("Kick") { actions.kick(peer.clientId, false) }
                         Spacer(Modifier.width(6.dp))
                         SmallButton("Block") { actions.kick(peer.clientId, true) }
                     }
                 }
+                if (peer.capGb > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x1FFFFFFF))) {
+                        Box(Modifier.fillMaxWidth((peer.monthBytes / (peer.capGb * 1e9)).toFloat().coerceIn(0f, 1f)).height(4.dp).background(if (peer.capped) Brush.horizontalGradient(listOf(Ghost.Warn, Ghost.Warn)) else Ghost.mintViolet))
+                    }
+                    T("Cap ${peer.capGb.toInt()} GB a month", 11.sp, Ghost.Faint)
+                }
             }
         }
-        state.adminError?.takeIf { state.peers.isNotEmpty() }?.let {
-            Spacer(Modifier.height(8.dp))
-            T(it, 13.sp, Ghost.Warn)
-        }
+    }
+    if (state.adminError != null && state.peers.isNotEmpty()) T(state.adminError, 13.sp, Ghost.Warn, modifier = Modifier.padding(8.dp))
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SmallButton("Invite friends", Modifier.weight(1f), primary = true) { actions.shareLink() }
+        SmallButton("Refresh", Modifier.weight(1f)) { actions.refreshPeers() }
+    }
+    Spacer(Modifier.height(10.dp))
+    T("Tap a device to rename it, give it an avatar, set a monthly data cap or make it an admin.", 13.sp, Ghost.Faint)
+    if (!state.deviceAdmin) {
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(50)).background(Ghost.Mint).clickable(onClick = actions.shareLink), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                T("Invite friends", 15.sp, Ghost.Ink, FontWeight.SemiBold)
-            }
-            Row(Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(50)).border(1.dp, Ghost.Mint, RoundedCornerShape(50)).clickable(onClick = actions.refreshPeers), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Icon(Icons.Filled.Refresh, null, tint = Ghost.Mint, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                T("Refresh", 15.sp, Ghost.Mint, FontWeight.Medium)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().glass(16.dp).padding(14.dp)) {
-            T("Data alerts", 15.sp, Ghost.Cream, FontWeight.Medium)
-            Spacer(Modifier.height(8.dp))
-            val fraction = (state.monthBytes.toFloat() / (state.dataAlertGb * 1_000_000_000f)).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Color(0x26FFFFFF))) {
-                Box(Modifier.fillMaxWidth(fraction.coerceAtLeast(0.02f)).height(6.dp).background(Ghost.mintViolet))
-            }
-            Spacer(Modifier.height(6.dp))
-            T("${formatBytes(state.monthBytes)} of ${state.dataAlertGb} GB used this month", 12.sp, Ghost.Mute)
-        }
-        Spacer(Modifier.height(10.dp))
-        T("Lock admin", 13.sp, Ghost.Faint, modifier = Modifier.clickable(onClick = actions.lockAdmin).padding(6.dp))
+        T("Lock admin", 14.sp, Ghost.Mute, modifier = Modifier.clickable { actions.lockAdmin() }.padding(4.dp))
     }
 }
 
 @Composable
 private fun Pill(value: String, label: String, modifier: Modifier) {
-    Row(modifier.glass(14.dp, strong = true).padding(vertical = 14.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
-        T(value, 19.sp, Ghost.Cream, FontWeight.SemiBold)
-        if (label.isNotBlank()) T(" $label", 14.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 1.dp))
-    }
-}
-
-@Composable
-private fun SmallButton(label: String, onClick: () -> Unit) {
-    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x26FFFFFF)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        T(label, 13.sp, Ghost.Cream, FontWeight.Medium)
-    }
-}
-
-// ---------------------------------------------------------------- Bottom bar
-
-@Composable
-private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier) {
-    Column(modifier.fillMaxWidth().background(Color(0xE60A0B12))) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp)) {
-            NavItem("Home", tab == Tab.Home, { Icon(if (tab == Tab.Home) Icons.Filled.Home else Icons.Outlined.Home, null, tint = it) }) { onTab(Tab.Home) }
-            NavItem("Stats", tab == Tab.Stats, { Bars(it) }) { onTab(Tab.Stats) }
-            NavItem("Invite", tab == Tab.Invite || tab == Tab.Admin, { Icon(if (tab == Tab.Invite) Icons.Filled.Person else Icons.Outlined.Person, null, tint = it) }) { onTab(Tab.Invite) }
-            NavItem("Settings", tab == Tab.Settings, { Icon(if (tab == Tab.Settings) Icons.Filled.Settings else Icons.Outlined.Settings, null, tint = it) }) { onTab(Tab.Settings) }
-        }
-    }
-}
-
-@Composable
-private fun RowScope.NavItem(label: String, selected: Boolean, icon: @Composable (Color) -> Unit, onClick: () -> Unit) {
-    val tint = if (selected) Ghost.Mint else Ghost.Mute
-    Column(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { icon(tint) }
-        T(label, 12.sp, tint, if (selected) FontWeight.SemiBold else FontWeight.Normal)
-    }
-}
-
-@Composable
-private fun Bars(tint: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width / 7
-        listOf(0.45f, 0.8f, 0.6f).forEachIndexed { i, h ->
-            val x = w * (1 + i * 2)
-            drawLine(tint, Offset(x + w / 2, size.height), Offset(x + w / 2, size.height * (1 - h)), strokeWidth = w, cap = StrokeCap.Round)
-        }
+    Row(modifier.glass(16.dp).padding(vertical = 14.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
+        T(value, 18.sp, Ghost.Cream, FontWeight.SemiBold, maxLines = 1)
+        if (label.isNotBlank()) T(" $label", 13.sp, Ghost.Mute, modifier = Modifier.padding(bottom = 2.dp), maxLines = 1)
     }
 }

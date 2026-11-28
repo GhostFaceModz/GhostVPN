@@ -240,10 +240,13 @@ fun ReaperOrb(
                 colorFilter = ColorFilter.colorMatrix(standby),
                 modifier = Modifier.fillMaxSize().graphicsLayer { alpha = (1f - ignite) * 0.85f + 0.15f * breatheAmt * (1f - ignite) },
             )
+            val theme = Ghost.theme
+            val tint = remember(theme) { if (theme.hue == 0f) null else ColorFilter.colorMatrix(hueMatrix(theme.hue)) }
             Image(
                 painter = painterResource(R.drawable.ghost_connected),
                 contentDescription = if (on) "Connected. Tap to disconnect." else "Tap to connect.",
                 contentScale = ContentScale.Crop,
+                colorFilter = tint,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     alpha = ignite
                     scaleX = 0.94f + 0.06f * ignite

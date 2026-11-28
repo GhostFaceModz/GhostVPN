@@ -61,7 +61,7 @@ async function shot(file, clip) {
   fs.writeFileSync(file, Buffer.from(data, "base64"));
 }
 
-for (const name of ["home", "home-off", "invite", "admin", "settings"]) {
+for (const name of ["home", "home-off", "stats", "invite", "admin", "settings", "servers", "split", "profile", "peer", "lock", "ember", "ice", "welcome", "reconnecting", "update"]) {
   await open(`preview=${name}`);
   await evaluate("document.getAnimations().forEach(a => { a.pause(); a.currentTime = 2600; }); true");
   await sleep(100);
@@ -86,16 +86,18 @@ window.__frame = async (t, stepIndex) => {
   return true;
 };
 true`;
-for (const kind of ["connect", "disconnect"]) {
+for (const kind of ["connect", "disconnect", "nav"]) {
   await open(`preview=home&anim=${kind}`);
   await evaluate(driver);
   const steps = await evaluate("window.__steps");
   const dir = path.join(out, `desktop-frames-${kind}`);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir);
-  const total = kind === "connect" ? 3000 : 1800;
+  const total = kind === "connect" ? 3000 : kind === "nav" ? 3900 : 1800;
   let next = 1;
-  const rect = await evaluate("(() => { const r = document.querySelector('.left').getBoundingClientRect(); return { x: r.x - 20, y: r.y - 10, width: r.width + 40, height: 480 }; })()");
+  const rect = kind === "nav"
+    ? { x: 0, y: 0, width: 1100, height: 760 }
+    : await evaluate("(() => { const r = document.querySelector('.left').getBoundingClientRect(); return { x: r.x - 20, y: r.y - 10, width: r.width + 40, height: 480 }; })()");
   for (let f = 0, t = 0; t <= total; f++, t += 1000 / 30) {
     let step = null;
     if (next < steps.length && t >= steps[next]) step = next++;

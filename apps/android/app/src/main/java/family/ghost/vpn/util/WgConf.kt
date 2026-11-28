@@ -47,7 +47,10 @@ fun gatewayFrom(cidr: String): String {
     val octets = parts.filterNotNull()
     var ip = 0L
     octets.forEach { ip = (ip shl 8) + it }
-    val maskBits = if (mask == 0) 0L else (0xffffffffL shl (32 - mask)) and 0xffffffffL
+    // A peer address is a /32 (wg-easy gives 10.8.0.4/32). The server sits on .1 of
+    // the tunnel's /24, so treat anything narrower than /24 as that /24.
+    val net = if (mask > 24) 24 else mask
+    val maskBits = if (net == 0) 0L else (0xffffffffL shl (32 - net)) and 0xffffffffL
     val gateway = (ip and maskBits) + 1
     return (0..3).map { octet -> ((gateway shr ((3 - octet) * 8)) and 255).toInt() }.joinToString(".")
 }
