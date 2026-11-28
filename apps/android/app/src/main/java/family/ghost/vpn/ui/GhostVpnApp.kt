@@ -114,6 +114,23 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
     }
 
     LaunchedEffect(Unit) { viewModel.autoSetup { connect() } }
+    // A friend's invite just redeemed: connect straight away.
+    LaunchedEffect(state.joinedTick) { if (state.joinedTick > 0) connect() }
+    // First open after tapping an invite page: the page copied the invite, so pick it up.
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    var clipboardTried by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(windowFocused, state.hasProfile) {
+        if (!windowFocused || state.hasProfile || clipboardTried) return@LaunchedEffect
+        kotlinx.coroutines.delay(400)
+        clipboardTried = true
+        val text = try {
+            context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        if (family.ghost.vpn.util.looksLikeInvite(text)) viewModel.importClipboard(text)
+    }
+    LaunchedEffect(state.hasProfile, state.deviceAdmin, state.adminUnlocked) { if (state.deviceAdmin || state.adminUnlocked) viewModel.loadInvites() }
     LaunchedEffect(toggleRequest) {
         if (toggleRequest == 0) return@LaunchedEffect
         // Let auto-setup start first, then act on the latest state.
@@ -169,7 +186,7 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
     }
 
     fun openUrl(url: String) {
-        if (url != GHOSTFLIX_URL && url != GHOSTGAMES_URL) return
+        if (url !in GHOST_APP_URLS) return
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {
             Toast.makeText(context, "No browser found.", Toast.LENGTH_SHORT).show()
         }
@@ -276,6 +293,27 @@ fun GhostVpnApp(viewModel: GhostViewModel, toggleRequest: Int = 0) {
         checkPassword = viewModel::checkPassword,
         checkEmail = viewModel::checkEmail,
         loadGames = viewModel::loadGames,
+        createInvite = viewModel::createInvite,
+        loadInvites = viewModel::loadInvites,
+        revokeInvite = viewModel::revokeInvite,
+        clearNewInvite = viewModel::clearNewInvite,
+        shareText = { text ->
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            context.startActivity(Intent.createChooser(send, "Send invite"))
+            viewModel.noteInvite()
+        },
+        copyText = { label, text ->
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
+            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+        },
+        joinInvite = viewModel::importText,
+        clipboardText = {
+            try {
+                context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        },
         boostGame = viewModel::boostGame,
         stopBoost = viewModel::stopBoost,
         askDndPermission = { try { dndLauncher.launch(GameBoost.dndSettings()) } catch (_: Exception) {} },

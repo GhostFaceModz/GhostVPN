@@ -46,7 +46,9 @@ import family.ghost.vpn.data.publicIpAny
 import family.ghost.vpn.data.redeemInvite
 import family.ghost.vpn.data.requestPinned
 import family.ghost.vpn.data.speedTest
+import family.ghost.vpn.util.InviteLink
 import family.ghost.vpn.util.parseInvite
+import family.ghost.vpn.util.parseWebInvite
 import family.ghost.vpn.util.parseWgConfig
 import family.ghost.vpn.vpn.TunnelController
 import family.ghost.vpn.widget.GhostWidget
@@ -102,6 +104,10 @@ data class UpdateState(
     val progress: Float? = null,
     val error: String? = null,
 )
+
+data class PendingInvite(val prefix: String, val label: String, val expiresAt: Double?, val uses: Int, val maxUses: Int, val expired: Boolean)
+
+data class NewInvite(val label: String, val url: String, val deepLink: String, val message: String, val expiresAt: Double?)
 
 data class UiState(
     val phase: Phase = Phase.Idle,
@@ -171,6 +177,13 @@ data class UiState(
     val myName: String = "",
     val myAvatar: String = "ghost",
     val deviceAdmin: Boolean = false,
+    // One-tap invites (admin devices)
+    val invites: List<PendingInvite> = emptyList(),
+    val inviteBusy: Boolean = false,
+    val inviteError: String? = null,
+    val newInvite: NewInvite? = null,
+    // Bumps each time an invite was redeemed, so the screen can connect straight away.
+    val joinedTick: Int = 0,
     // Admin
     val adminUnlocked: Boolean = false,
     val peers: List<Peer> = emptyList(),
@@ -382,7 +395,9 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun friendlyError(error: Throwable, fallback: String): String = when (error) {
-        is InviteException -> error.message ?: fallback
+        is InviteException ->
+            if (error.message?.contains("no longer accepted") == true) "Ask a friend for a GhostVPN invite link, then tap it or paste it below."
+            else error.message ?: fallback
         is javax.net.ssl.SSLException, is java.security.cert.CertificateException ->
             "GhostVPN couldn't verify the server's identity, so it stopped. Don't continue; update the app."
         is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException ->
@@ -1160,13 +1175,98 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val trimmed = text.trim()
-                val invite = parseInvite(trimmed) ?: throw InviteException("That isn't a GhostVPN invite.")
+                val invite = parseInvite(trimmed)
+                    ?: parseWebInvite(trimmed)?.let { code ->
+                        if (!product.ready) throw InviteException("This build isn't linked to the London server yet. Update GhostVPN.")
+                        InviteLink(product.host, product.port, code, product.certPin)
+                    }
+                    ?: throw InviteException("That isn't a GhostVPN invite.")
+                _state.update { it.copy(enrolling = true, setupError = null, message = null) }
                 val (config, name) = redeemInvite(invite, Build.MODEL ?: "android")
                 if (!parseWgConfig(config).valid) throw InviteException("The server didn't return a tunnel.")
                 store.writeConfig(config, name)
-                _state.update { it.copy(hasProfile = true, name = name, message = null) }
+                val summary = parseWgConfig(config)
+                _state.update {
+                    it.copy(
+                        enrolling = false, hasProfile = true, name = name, message = null, setupError = null,
+                        endpoint = summary.endpoint, gateway = summary.gateway, fullTunnel = summary.fullTunnel,
+                        joinedTick = it.joinedTick + 1,
+                    )
+                }
+                refreshMe()
             } catch (error: Exception) {
-                _state.update { it.copy(message = friendlyError(error, "That invite didn't work.")) }
+                _state.update { it.copy(enrolling = false, message = friendlyError(error, "That invite didn't work.")) }
+            }
+        }
+    }
+
+    /** Invite found on the clipboard at first open. Never replaces a tunnel this device already has. */
+    fun importClipboard(text: String) {
+        if (store.readConfig() != null || _state.value.hasProfile || _state.value.enrolling) return
+        importText(text)
+    }
+
+    // ----- One-tap invites (admin devices) -----
+
+    private fun inviteFrom(item: JSONObject) = PendingInvite(
+        prefix = item.optString("prefix"),
+        label = item.optString("label"),
+        expiresAt = if (item.isNull("expiresAt")) null else item.optDouble("expiresAt"),
+        uses = item.optInt("uses"),
+        maxUses = item.optInt("maxUses", 1),
+        expired = item.optBoolean("expired"),
+    )
+
+    fun loadInvites() {
+        val s = _state.value
+        if ((!s.deviceAdmin && store.adminToken.isBlank()) || !product.ready) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val rows = adminCall("GET", "/v1/admin/invites", null).optJSONArray("invites")
+                val list = (0 until (rows?.length() ?: 0)).map { inviteFrom(rows!!.getJSONObject(it)) }
+                    .filter { !it.expired && it.uses < it.maxUses }
+                    .sortedByDescending { it.expiresAt ?: Double.MAX_VALUE }
+                _state.update { it.copy(invites = list, inviteError = null) }
+            } catch (error: Exception) {
+                _state.update { it.copy(inviteError = friendlyError(error, "Couldn't load invites.")) }
+            }
+        }
+    }
+
+    /** Makes a one-time invite (single use, 7 days) through the signed admin API. */
+    fun createInvite(label: String) {
+        if (_state.value.inviteBusy) return
+        _state.update { it.copy(inviteBusy = true, inviteError = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val body = JSONObject().put("label", label.ifBlank { "friend" }).put("maxUses", 1).put("expiresInDays", 7)
+                val json = adminCall("POST", "/v1/admin/invites", body)
+                val deep = json.optString("invite")
+                val web = json.optString("url")
+                val shown = web.ifBlank { deep }
+                val message = json.optString("message").ifBlank { "Join my GhostVPN: $shown" }
+                val created = NewInvite(
+                    label = json.optString("label", label), url = shown, deepLink = deep, message = message,
+                    expiresAt = if (json.isNull("expiresAt")) null else json.optDouble("expiresAt"),
+                )
+                _state.update { it.copy(inviteBusy = false, newInvite = created) }
+                loadInvites()
+            } catch (error: Exception) {
+                _state.update { it.copy(inviteBusy = false, inviteError = friendlyError(error, "Couldn't make an invite.")) }
+            }
+        }
+    }
+
+    fun clearNewInvite() = _state.update { it.copy(newInvite = null) }
+
+    fun revokeInvite(prefix: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                adminCall("DELETE", "/v1/admin/invites/$prefix", null)
+                _state.update { it.copy(invites = it.invites.filter { item -> item.prefix != prefix }, inviteError = null) }
+                loadInvites()
+            } catch (error: Exception) {
+                _state.update { it.copy(inviteError = friendlyError(error, "Couldn't revoke that invite.")) }
             }
         }
     }

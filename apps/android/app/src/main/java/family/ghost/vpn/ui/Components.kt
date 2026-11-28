@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -238,10 +237,8 @@ fun GhostSwitch(on: Boolean) {
 
 @Composable
 fun Toggle(title: String, body: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    val haptic = LocalHapticFeedback.current
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(16.dp)
-            .clickable(role = Role.Switch) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onChange(!on) }
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).pressGlass(16.dp, role = Role.Switch) { onChange(!on) }
             .semantics { stateDescription = if (on) "On" else "Off" }
             .heightIn(min = 56.dp)
             .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -258,7 +255,7 @@ fun Toggle(title: String, body: String, on: Boolean, onChange: (Boolean) -> Unit
 @Composable
 fun NavRow(title: String, value: String, modifier: Modifier = Modifier, leading: @Composable (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().padding(vertical = 4.dp).glass(16.dp).clickable(role = Role.Button, onClick = onClick)
+        modifier.fillMaxWidth().padding(vertical = 4.dp).pressGlass(16.dp, role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -276,9 +273,8 @@ fun NavRow(title: String, value: String, modifier: Modifier = Modifier, leading:
 fun SmallButton(label: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(
-        modifier.clip(shape)
+        modifier.pressable(radius = 24.dp, enabled = enabled, role = Role.Button, glow = if (primary) Color.White else Ghost.Mint, onClick = onClick).clip(shape)
             .then(if (primary) Modifier.background(Ghost.mintViolet) else Modifier.background(Color(0x14FFFFFF)).border(1.dp, Color(0x2EFFFFFF), shape))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 40.dp)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
@@ -309,7 +305,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
             val on = i == selected
             Box(
                 Modifier.clip(RoundedCornerShape(50)).background(if (on) Ghost.Mint.copy(alpha = 0.2f) else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(i) }.padding(horizontal = 14.dp, vertical = 6.dp),
+                    .pressable(role = Role.Tab) { onSelect(i) }.padding(horizontal = 14.dp, vertical = 6.dp),
             ) { T(label, 13.sp, if (on) Ghost.Mint else Ghost.Mute, FontWeight.Medium) }
         }
     }

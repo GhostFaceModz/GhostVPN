@@ -1,0 +1,13 @@
+# One-tap invite links over real https. Copy to invite.caddy and put your own
+# hostname here. It must resolve to this server (an OVH VPS has one like
+# vps-xxxxxxxx.vps.ovh.net), and ports 80 and 443 must be open.
+# Caddy fetches and renews a free Let's Encrypt certificate by itself.
+invites.example.com {
+	@pages path /i/* /.well-known/assetlinks.json
+	handle @pages {
+		reverse_proxy ghostvpn-api:8080
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

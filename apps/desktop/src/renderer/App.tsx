@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import QRCode from "qrcode";
+import flixLogo from "./assets/apps/ghostflix.png";
+import gamesLogo from "./assets/apps/ghostgames.png";
+import chatLogo from "./assets/apps/ghostchat.png";
+import hubLogo from "./assets/apps/ghostapps.png";
 import appIconUrl from "../../../../assets/brand/app-icon-1024.png";
 import connectedUrl from "../../../../assets/brand/ghost-connected.png";
 import disconnectedUrl from "../../../../assets/brand/ghost-disconnected.png";
@@ -297,14 +301,14 @@ function GlassRail({ screen, go, showAdmin }: { screen: Screen; go: (s: Screen) 
 
 // ------------------------------------------------------------------ home
 
-function Home({ state, stats, busy, toggle, runSpeed, speed, command, go, setModal }: ScreenProps): ReactElement {
+function Home({ state, stats, busy, toggle, runSpeed, speed, command, go, setModal, flash }: ScreenProps): ReactElement {
   const on = state.phase === "connected";
   const working = state.phase === "connecting" || state.phase === "disconnecting";
   const title = state.reconnecting ? "Reconnecting" : on ? "You're in" : state.phase === "connecting" ? "Connecting" : state.phase === "disconnecting" ? "Going quiet" : state.phase === "error" ? "Not connected" : "Standing by";
   const subtitle = state.reconnecting
     ? "The connection dropped. Bringing it back…"
     : on ? (state.connectOnLaunch ? "Connected automatically" : "Connected")
-    : state.phase === "connecting" ? "Opening the tunnel to London" : state.phase === "error" ? "Click the reaper to try again" : "Click the reaper to connect";
+    : state.phase === "connecting" ? "Opening the tunnel to London" : state.phase === "error" ? "Tap to try again" : "Tap to connect!";
   const quality = qualityOf(on ? state.pingMs : null, state.reconnecting);
   const ip = !on ? "IP Visible" : state.leak.ipHidden === false ? "IP Visible" : state.leak.ipHidden === null ? "Checking IP…" : "IP Hidden";
   return (
@@ -317,6 +321,7 @@ function Home({ state, stats, busy, toggle, runSpeed, speed, command, go, setMod
         <button className="link-button" type="button" onClick={() => void toggle()} disabled={working && !state.reconnecting}>
           {on || state.reconnecting ? "Disconnect" : working ? "Please wait" : "Connect"}
         </button>
+        {!state.profile ? <JoinCard command={command} flash={flash} /> : null}
         <div className="glass speed-card">
           <div className="row-between">
             <span className="card-title">Live speed</span>
@@ -440,11 +445,130 @@ function Stats({ state, stats, speed, busy, runSpeed }: ScreenProps): ReactEleme
 
 // ------------------------------------------------------------------ invite
 
-function Invite({ stats, copyLink, state, go }: ScreenProps): ReactElement {
+type PendingInvite = { prefix: string; label: string; expiresAt: number | null; uses: number; maxUses: number; expired: boolean };
+type NewInvite = { label: string; url: string; message: string; expiresAt: number | null };
+
+function expiresIn(at: number | null): string {
+  if (at == null) return "No expiry";
+  const left = at - Date.now() / 1000;
+  if (left <= 0) return "Expired";
+  const days = Math.floor(left / 86400);
+  return days >= 1 ? `Expires in ${days} day${days === 1 ? "" : "s"}` : `Expires in ${Math.max(1, Math.floor(left / 3600))} h`;
+}
+
+function Invite({ stats, copyLink, state, go, command, safe, flash }: ScreenProps): ReactElement {
+  const isAdmin = state.deviceAdmin || state.adminUnlocked;
   const [qr, setQr] = useState("");
+  const [label, setLabel] = useState("");
+  const [making, setMaking] = useState(false);
+  const [made, setMade] = useState<NewInvite | null>(null);
+  const [madeQr, setMadeQr] = useState("");
+  const [pending, setPending] = useState<PendingInvite[]>([]);
+  const [error, setError] = useState("");
+  const sample = new URLSearchParams(window.location.search).get("preview");
   useEffect(() => {
     void QRCode.toDataURL(DOWNLOAD_LINK, { margin: 1, width: 420, color: { dark: "#0b0d16", light: "#ffffff" } }).then(setQr);
+    if (sample) {
+      // Screenshot only: sample data, nothing is sent anywhere.
+      const url = "https://ghost.example/i/K7QX-2M9D-HT4P";
+      setMade({ label: "Sam", url, message: `Join my London VPN: tap this link, install GhostVPN, open it and you're connected.\n\n${url}`, expiresAt: Date.now() / 1000 + 7 * 86400 });
+      void QRCode.toDataURL(url, { margin: 1, width: 420, color: { dark: "#0b0d16", light: "#ffffff" } }).then(setMadeQr);
+      setPending([
+        { prefix: "N4PW", label: "Maya-tablet", expiresAt: Date.now() / 1000 + 5 * 86400, uses: 0, maxUses: 1, expired: false },
+        { prefix: "R8CD", label: "Luis", expiresAt: Date.now() / 1000 + 2 * 86400, uses: 0, maxUses: 1, expired: false },
+      ]);
+    }
   }, []);
+  const loadPending = async (): Promise<void> => {
+    if (!isAdmin || sample) return;
+    try {
+      const reply = await window.ghost.command("inviteList");
+      const rows = ((reply as { invites?: PendingInvite[] } | null)?.invites ?? []).filter((item) => !item.expired && item.uses < item.maxUses);
+      setPending(rows);
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "Couldn't load invites.");
+    }
+  };
+  useEffect(() => { void loadPending(); }, [isAdmin]);
+  const create = async (): Promise<void> => {
+    setMaking(true);
+    setError("");
+    try {
+      const reply = (await window.ghost.command("inviteCreate", { label: label.trim() || "friend" })) as { url?: string; invite?: string; message?: string; label?: string; expiresAt?: number | null };
+      const url = reply.url || reply.invite || "";
+      if (!url) throw new Error("The server didn't return an invite.");
+      setMade({ label: reply.label || label || "friend", url, message: reply.message || `Join my GhostVPN: ${url}`, expiresAt: reply.expiresAt ?? null });
+      void QRCode.toDataURL(url, { margin: 1, width: 420, color: { dark: "#0b0d16", light: "#ffffff" } }).then(setMadeQr);
+      setLabel("");
+      void loadPending();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "Couldn't make an invite.");
+    } finally {
+      setMaking(false);
+    }
+  };
+  const revoke = async (prefix: string): Promise<void> => {
+    if (await safe("inviteRevoke", { prefix }, "Invite revoked")) void loadPending();
+  };
+  const share = async (text: string): Promise<void> => {
+    await navigator.clipboard.writeText(text);
+    flash("Invite copied. Paste it into a message.");
+    void command("invited");
+  };
+  if (isAdmin) {
+    return (
+      <div className="page">
+        <h1 className="page-title">Invite friends</h1>
+        <p className="page-sub">One tap and they're in.</p>
+        <div className="invite-admin">
+          <div className="glass invite-new">
+            <h3>New one-time invite</h3>
+            <p className="muted">Works once, then stops. Expires in 7 days. When they open the link, GhostVPN installs, joins and connects.</p>
+            <div className="invite-form">
+              <input className="text-input" value={label} maxLength={20} placeholder="Who is it for? (for example Sam)" onChange={(event) => setLabel(event.target.value)} />
+              <button className="primary press" type="button" disabled={making} onClick={() => void create()}>{making ? "Making invite…" : "Create invite link"}</button>
+            </div>
+            {error ? <p className="invite-error">{error}</p> : null}
+          </div>
+          {made ? (
+            <div className="glass invite-made pop-in">
+              <div className="invite-made-head">
+                <strong>Invite for {made.label}</strong>
+                <span className="good-text">Single use · {expiresIn(made.expiresAt).toLowerCase()}</span>
+              </div>
+              <div className="invite-made-body">
+                {madeQr ? <img className="invite-qr" src={madeQr} alt="QR code for this invite" /> : null}
+                <div className="invite-made-side">
+                  <div className="glass link-box">{made.url.replace("https://", "")}</div>
+                  <div className="buttons">
+                    <button className="primary press" type="button" onClick={() => void share(made.message)}>Copy message</button>
+                    <button className="ghost-btn press" type="button" onClick={() => setMade(null)}>Done</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {pending.length ? (
+            <div className="invite-pending">
+              <h4 className="section-label">Waiting to be used</h4>
+              {pending.map((item) => (
+                <div key={item.prefix} className="glass invite-row">
+                  <span><strong>{item.label}</strong><small>{expiresIn(item.expiresAt)} · {item.prefix}…</small></span>
+                  <button className="mini press" type="button" onClick={() => void revoke(item.prefix)}>Revoke</button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className="buttons invite-foot">
+            <button className="ghost-btn press" type="button" onClick={() => void copyLink()}>Copy app download link</button>
+            <button className="mini press" type="button" onClick={() => go("admin")}>Manage friends</button>
+          </div>
+          <p className="online-dot">{stats?.online != null ? `${stats.online} ${stats.online === 1 ? "device" : "devices"} online now` : "Friends online: —"}</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="page">
       <h1 className="page-title">Invite friends</h1>
@@ -454,14 +578,43 @@ function Invite({ stats, copyLink, state, go }: ScreenProps): ReactElement {
         <div className="invite-side">
           <div className="glass link-box">{DOWNLOAD_LINK.replace("https://", "")}</div>
           <div className="buttons">
-            <button className="primary" type="button" onClick={() => void copyLink()}>Copy link</button>
-            <button className="ghost-btn" type="button" onClick={() => void window.open(DOWNLOAD_LINK)}>Open page</button>
+            <button className="primary press" type="button" onClick={() => void copyLink()}>Copy link</button>
+            <button className="ghost-btn press" type="button" onClick={() => void window.open(DOWNLOAD_LINK)}>Open page</button>
           </div>
-          <p className="muted">They scan it or open the link, install GhostVPN and open it. It joins London and connects by itself. Nothing else to set up.</p>
+          <p className="muted">This shares the download page. To bring in a friend, ask an admin for a one-time invite link.</p>
           <p className="online-dot">{stats?.online != null ? `${stats.online} ${stats.online === 1 ? "device" : "devices"} online now` : "Friends online: —"}</p>
-          <button className="mini" type="button" onClick={() => go("admin")}>{state.adminUnlocked ? "Manage friends" : "Admin"}</button>
+          <button className="mini press" type="button" onClick={() => go("admin")}>{state.adminUnlocked ? "Manage friends" : "Admin"}</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** For a new PC with no tunnel: join with an invite link a friend sent. Clicking the link does this by itself. */
+function JoinCard({ command, flash }: Pick<ScreenProps, "command" | "flash">): ReactElement {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const join = async (): Promise<void> => {
+    setBusy(true);
+    setError("");
+    const result = await command<{ ok: boolean; message?: string }>("joinInvite", { text });
+    setBusy(false);
+    if (result && !result.ok) setError(result.message || "That invite didn't work.");
+    else if (result) flash("Joined. Connecting…");
+  };
+  return (
+    <div className="glass join-card pop-in">
+      <strong>Have an invite?</strong>
+      <p className="muted">Click the link your friend sent and GhostVPN joins by itself. Or paste it here.</p>
+      <div className="invite-form">
+        <input className="text-input" value={text} placeholder="Paste your invite link" onChange={(event) => setText(event.target.value)} />
+        <div className="buttons">
+          <button className="ghost-btn press" type="button" onClick={() => void command<string>("clipboardText").then((clip) => setText((clip ?? "").trim()))}>Paste</button>
+          <button className="primary press" type="button" disabled={busy || text.trim().length < 12} onClick={() => void join()}>{busy ? "Joining…" : "Join"}</button>
+        </div>
+      </div>
+      {error ? <p className="invite-error">{error}</p> : null}
     </div>
   );
 }
@@ -1066,16 +1219,21 @@ function MapCard({ state }: { state: AppState }): ReactElement {
 }
 
 function GhostApps({ command }: { command: ScreenProps["command"] }): ReactElement {
+  // Real logos, bundled. Each URL is linked from the GhostApps hub (ghostapps.org).
+  const apps: Array<[string, string, string, string]> = [
+    ["GhostFlix", "Films & shows", "https://ghostflix.uk", flixLogo],
+    ["GhostGames", "Play in your browser", "https://ghostgames.app/ghostgames/", gamesLogo],
+    ["GhostChat", "AI chat for any site", "https://ghostchat.pro", chatLogo],
+    ["GhostApps", "The whole Ghostverse", "https://ghostapps.org", hubLogo],
+  ];
   return (
     <div className="ghost-apps">
-      <button className="glass ghost-app" type="button" onClick={() => void command("open", { url: "https://ghostflix.uk" })}>
-        <i className="app-tile flix">🎬</i>
-        <span><strong>GhostFlix</strong><small>Films & shows</small></span>
-      </button>
-      <button className="glass ghost-app" type="button" onClick={() => void command("open", { url: "https://ghostgames.app/ghostgames/" })}>
-        <i className="app-tile games">🎮</i>
-        <span><strong>GhostGames</strong><small>Play in your browser</small></span>
-      </button>
+      {apps.map(([title, body, url, logo]) => (
+        <button key={title} className="glass ghost-app press" type="button" onClick={() => void command("open", { url })}>
+          <img className="app-logo" src={logo} alt="" width={40} height={40} />
+          <span><strong>{title}</strong><small>{body}</small></span>
+        </button>
+      ))}
     </div>
   );
 }

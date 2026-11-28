@@ -6,5 +6,6 @@
   "serverName": "London",
   "location": "London, United Kingdom",
   "countryCode": "GB",
-  "note": "After the OVH VPS exists, set host to its public IPv4, groupCode to the group code in credentials.txt, and certPin to the SHA-256 fingerprint with the colons removed. Then rebuild both apps."
+  "note": "After the OVH VPS exists, set host to its public IPv4, groupCode to the group code in credentials.txt, and certPin to the SHA-256 fingerprint with the colons removed. Then rebuild both apps.",
+  "inviteHost": "invite.example.invalid"
 }

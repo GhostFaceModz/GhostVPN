@@ -2,7 +2,6 @@ package family.ghost.vpn.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +66,7 @@ fun ToolsScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
 @Composable
 private fun ToolCard(title: String, body: String, mark: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(18.dp).clickable(role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth().padding(bottom = 10.dp).pressGlass(18.dp, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = title }.padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -257,7 +256,7 @@ fun GamesSheet(state: UiState, actions: GhostActions) {
         }
         state.games.forEach { game ->
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp).glass(14.dp).clickable { actions.boostGame(game.packageName) }.padding(12.dp),
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).pressGlass(14.dp) { actions.boostGame(game.packageName) }.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) { T(game.label, 15.sp, Ghost.Cream, FontWeight.Medium, maxLines = 1); T(game.packageName, 11.sp, Ghost.Faint, maxLines = 1) }

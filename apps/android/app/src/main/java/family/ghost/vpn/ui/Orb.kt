@@ -117,7 +117,7 @@ fun ReaperOrb(
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 0.96f else 1f, tween(120), label = "press")
+    val press by animateFloatAsState(if (pressed) 0.94f else 1f, if (reducedMotion) tween(0) else androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 380f), label = "press")
 
     val showBusy = busy && !on
     val breatheAmt = if (reducedMotion || on || showBusy) 0f else breathe

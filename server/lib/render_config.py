@@ -132,6 +132,11 @@ def copy_static(repo: Path, prefix: Path) -> None:
         shutil.copyfile(src, dest)
     os.chmod(prefix / "ghostvpn-invite.sh", 0o755)
     (prefix / "data").mkdir(parents=True, exist_ok=True)
+    # Optional one-tap https invite links: a *.caddy site file goes here.
+    (prefix / "caddy-sites").mkdir(parents=True, exist_ok=True)
+    example = repo / "caddy-sites" / "invite.caddy.example"
+    if example.exists():
+        shutil.copyfile(example, prefix / "caddy-sites" / "invite.caddy.example")
     (prefix / "adguard" / "work").mkdir(parents=True, exist_ok=True)
     (prefix / "adguard" / "conf").mkdir(parents=True, exist_ok=True)
 

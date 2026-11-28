@@ -95,8 +95,14 @@ services:
     ports:
       - "${UI_PORT:-51821}:51821/tcp"
       - "${API_PORT:-8443}:8443/tcp"
+      # Only used when a ./caddy-sites/*.caddy file turns on https invite links.
+      - "80:80/tcp"
+      - "443:443/tcp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-sites:/etc/caddy/sites:ro
+      - caddy_data:/data
+      - caddy_config:/config
       - ./secrets/server.crt:/certs/server.crt:ro
       - ./secrets/server.key:/certs/server.key:ro
     restart: unless-stopped
@@ -127,3 +133,5 @@ networks:
 
 volumes:
   etc_wireguard:
+  caddy_data:
+  caddy_config:

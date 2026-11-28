@@ -132,6 +132,46 @@ class InviteApiTest(unittest.TestCase):
         self.assertEqual(status, 410)
         self.assertEqual(again["error"], "invite_used")
 
+    def test_web_link_and_landing_page(self) -> None:
+        self.settings.invite_web_host = "vpn.example.test"
+        self.settings.app_cert_sha256 = "AA:BB"
+        api._release_cache["value"] = {"page": "https://github.com/x/y/releases/latest", "apk": "https://github.com/x/y/a.apk", "exe": "https://github.com/x/y/a.exe", "version": "9.9.9"}
+        api._release_cache["at"] = __import__("time").time()
+        status, created = self.admin("POST", "/v1/admin/invites", b'{"label":"Sam","maxUses":1,"expiresInDays":7}')
+        self.assertEqual(status, 200)
+        code = created["code"]
+        self.assertEqual(created["url"], f"https://vpn.example.test/i/{code}")
+        self.assertIn(created["url"], created["message"])
+        self.assertEqual(created["prefix"], code.split("-")[0])
+        page = self.app.page(f"/i/{code}", {"User-Agent": "Mozilla/5.0 (Linux; Android 14)"}, "1.2.3.4")
+        self.assertEqual(page[0], 200)
+        html = page[3].decode()
+        self.assertIn("intent://import?", html)
+        self.assertIn(code, html)
+        self.assertIn("a.apk", html)
+        # Viewing the page never consumes the invite.
+        self.assertEqual(self.store.status(code), "ok")
+        self.app.handle("POST", "/v1/redeem", {}, f'{{"code":"{code}","deviceName":"Pixel"}}'.encode(), "203.0.113.50")
+        self.assertEqual(self.store.status(code), "used")
+        used = self.app.page(f"/i/{code}", {}, "1.2.3.4")[3].decode()
+        self.assertIn("already used", used)
+        self.assertNotIn("ghostvpn://import", used)
+        bad = self.app.page("/i/NOPE-NOPE-NOPE", {}, "1.2.3.4")[3].decode()
+        self.assertNotIn("ghostvpn://import", bad)
+        links = self.app.page("/.well-known/assetlinks.json", {}, "1.2.3.4")
+        self.assertEqual(links[0], 200)
+        self.assertIn("family.ghost.vpn", links[3].decode())
+        self.assertIsNone(self.app.page("/v1/health", {}, "1.2.3.4"))
+
+    def test_revoke_and_list_pending(self) -> None:
+        _, created = self.admin("POST", "/v1/admin/invites", b'{"label":"Ada","maxUses":1,"expiresInDays":7}')
+        _, listing = self.admin("GET", "/v1/admin/invites")
+        self.assertEqual(listing["invites"][0]["prefix"], created["prefix"])
+        status, _ = self.admin("DELETE", f"/v1/admin/invites/{created['prefix']}")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.store.status(created["code"]), "invalid")
+
+
     def test_failed_provision_does_not_consume(self) -> None:
         _, created = self.admin("POST", "/v1/admin/invites", b'{"label":"Ada","maxUses":1}')
         self.wg.fail_config = True

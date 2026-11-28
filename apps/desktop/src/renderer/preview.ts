@@ -94,6 +94,7 @@ export function previewFor(preview: string | null): AppState {
   if (preview === "home-off") return { ...connected, phase: "idle", wantOn: false, pingMs: null, connectedAt: null, downBps: 0, upBps: 0, history: [], rxBytes: null, txBytes: null, leak: base.leak };
   if (preview === "ember") return { ...connected, theme: "ember" };
   if (preview === "ice") return { ...connected, theme: "ice" };
+  if (preview === "join") return { ...base, theme: connected.theme, serverReady: true, tourDone: true, message: "Ask a friend for a GhostVPN invite link, then click it or paste it on the Home page." };
   if (preview === "welcome") return { ...connected, tourDone: false };
   if (preview === "reconnecting") return { ...connected, phase: "connecting", reconnecting: true, leak: base.leak };
   if (preview === "lock") return { ...connected, lockEnabled: true, locked: true };

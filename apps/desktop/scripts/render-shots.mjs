@@ -63,7 +63,7 @@ async function shot(file, clip) {
 
 for (const name of ["home", "home-off", "stats", "invite", "admin", "settings", "servers", "split", "profile", "peer", "lock", "ember", "ice", "welcome", "reconnecting", "update",
   "dns", "schedule", "backup", "achievements", "peer-paused", "overlay",
-  "tools", "tools-link", "tools-wifi", "tools-breach", "tools-boost"]) {
+  "join", "tools", "tools-link", "tools-wifi", "tools-breach", "tools-boost"]) {
   await open(`preview=${name}`);
   await evaluate("document.getAnimations().forEach(a => { a.pause(); a.currentTime = 2600; }); true");
   await sleep(100);

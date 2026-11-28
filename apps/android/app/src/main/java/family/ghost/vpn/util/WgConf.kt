@@ -20,6 +20,15 @@ data class WgSummary(
 
 private val codePattern = Regex("^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$")
 
+private val webInvite = Regex("https://[A-Za-z0-9.-]+(?::\\d+)?/i/([A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})", RegexOption.IGNORE_CASE)
+
+/** The one-tap https invite (https://host/i/CODE). Returns the code, or null when [text] isn't one. */
+fun parseWebInvite(text: String): String? =
+    webInvite.find(text)?.groupValues?.get(1)?.uppercase()?.takeIf { codePattern.matches(it) }
+
+/** True when [text] holds either kind of invite link. */
+fun looksLikeInvite(text: String): Boolean = parseInvite(text) != null || parseWebInvite(text) != null
+
 fun parseInvite(text: String): InviteLink? {
     val match = Regex("ghostvpn://import\\?[^\\s]+", RegexOption.IGNORE_CASE).find(text) ?: return null
     val query = match.value.substringAfter("?", "")

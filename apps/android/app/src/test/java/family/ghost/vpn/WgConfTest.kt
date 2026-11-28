@@ -2,7 +2,9 @@ package family.ghost.vpn
 
 import family.ghost.vpn.util.formatBytes
 import family.ghost.vpn.util.gatewayFrom
+import family.ghost.vpn.util.looksLikeInvite
 import family.ghost.vpn.util.parseInvite
+import family.ghost.vpn.util.parseWebInvite
 import family.ghost.vpn.util.parseWgConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -41,5 +43,15 @@ class WgConfTest {
         assertTrue(summary.fullTunnel)
         assertEquals("1.5 KB", formatBytes(1536))
         assertEquals("—", formatBytes(null))
+    }
+
+    @Test
+    fun webInvite() {
+        assertEquals("K7QX-2M9D-HT4P", parseWebInvite("Join me: https://vpn.example.test/i/k7qx-2m9d-ht4p thanks"))
+        assertEquals("K7QX-2M9D-HT4P", parseWebInvite("https://vpn.example.test:443/i/K7QX-2M9D-HT4P"))
+        assertNull(parseWebInvite("http://vpn.example.test/i/K7QX-2M9D-HT4P"))
+        assertNull(parseWebInvite("https://vpn.example.test/i/short"))
+        assertTrue(looksLikeInvite("https://vpn.example.test/i/K7QX-2M9D-HT4P"))
+        assertTrue(!looksLikeInvite("just some copied text"))
     }
 }

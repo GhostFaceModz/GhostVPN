@@ -1,7 +1,7 @@
 # Public HTTPS for the dashboard and the invite API.
-# Certificates are the self-signed pair install.sh writes into ./secrets.
+# The :8443 and :51821 sites use the self-signed pair install.sh writes into ./secrets.
+# Optional one-tap invite links: drop a site file in ./caddy-sites (see INSTALL.txt).
 {
-	auto_https off
 	admin off
 	servers {
 		protocols h1 h2
@@ -20,3 +20,5 @@
 	tls /certs/server.crt /certs/server.key
 	reverse_proxy ghostvpn-api:8080
 }
+
+import /etc/caddy/sites/*.caddy

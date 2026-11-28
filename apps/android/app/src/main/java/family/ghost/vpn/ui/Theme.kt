@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,18 +82,31 @@ fun hueMatrix(degrees: Float, saturation: Float = 1f): ColorMatrix {
     return matrix
 }
 
-/** Frosted glass card: translucent fill, top highlight and a hairline edge. */
+/**
+ * Frosted glass card with depth: a soft tinted drop shadow, a diagonal sheen over the
+ * translucent fill, a bright top-left rim that fades to a faint bottom-right edge, and a
+ * hairline highlight just inside the top. Cheap to draw (gradients only, no blur pass).
+ */
 fun Modifier.glass(radius: Dp = 18.dp, strong: Boolean = false): Modifier {
     val shape = RoundedCornerShape(radius)
     return this
+        .shadow(if (strong) 14.dp else 8.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x80060712))
         .clip(shape)
         .background(
-            Brush.verticalGradient(
+            Brush.linearGradient(
                 listOf(
-                    if (strong) Color(0x33FFFFFF) else Color(0x22FFFFFF),
-                    if (strong) Color(0x14FFFFFF) else Color(0x0DFFFFFF),
+                    if (strong) Color(0x3DFFFFFF) else Color(0x28FFFFFF),
+                    if (strong) Color(0x16FFFFFF) else Color(0x0DFFFFFF),
+                    if (strong) Color(0x24FFFFFF) else Color(0x12FFFFFF),
                 ),
             ),
         )
-        .border(1.dp, Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x12FFFFFF))), shape)
+        .drawBehind {
+            // Inner top highlight: the lit edge of a glass pane.
+            drawRect(
+                Brush.verticalGradient(listOf(Color(0x1FFFFFFF), Color.Transparent), endY = size.height * 0.45f),
+                size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.45f),
+            )
+        }
+        .border(1.dp, Brush.linearGradient(listOf(Color(0x59FFFFFF), Color(0x14FFFFFF), Color(0x2EFFFFFF))), shape)
 }

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { certificatePin, requestPinned } from "../src/main/invite";
-import { allowedIpsExcluding, formatBytes, gatewayFrom, parseInvite, parseWgConfig } from "../src/shared/wg";
+import { allowedIpsExcluding, formatBytes, gatewayFrom, looksLikeInvite, parseInvite, parseWebInvite, parseWgConfig } from "../src/shared/wg";
 
 const SAMPLE = `[Interface]
 PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEE=
@@ -102,4 +102,13 @@ test("split tunnel excludes ranges but keeps the tunnel subnet", () => {
   assert.ok(list.length < 60);
   // Excluding everything still keeps the tunnel's own subnet.
   assert.deepEqual(allowedIpsExcluding(["0.0.0.0/0"]), ["10.8.0.0/24"]);
+});
+
+test("reads the one-tap https invite link", () => {
+  assert.equal(parseWebInvite("Join me: https://vpn.example.test/i/k7qx-2m9d-ht4p thanks"), "K7QX-2M9D-HT4P");
+  assert.equal(parseWebInvite("https://vpn.example.test:443/i/K7QX-2M9D-HT4P"), "K7QX-2M9D-HT4P");
+  assert.equal(parseWebInvite("http://vpn.example.test/i/K7QX-2M9D-HT4P"), null);
+  assert.equal(parseWebInvite("https://vpn.example.test/i/short"), null);
+  assert.equal(looksLikeInvite("https://vpn.example.test/i/K7QX-2M9D-HT4P"), true);
+  assert.equal(looksLikeInvite("just some copied text"), false);
 });

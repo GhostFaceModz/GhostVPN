@@ -36,7 +36,7 @@ class GhostWidget : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.ghost_widget)
             views.setImageViewResource(R.id.widget_emblem, if (on) R.drawable.widget_emblem else R.drawable.widget_emblem_off)
             views.setTextViewText(R.id.widget_title, if (on) "You're in" else "Standing by")
-            views.setTextViewText(R.id.widget_subtitle, if (on) "Connected automatically" else "Tap to connect")
+            views.setTextViewText(R.id.widget_subtitle, if (on) "Connected automatically" else "Tap to connect!")
             views.setTextViewText(R.id.widget_place, if (name == "GhostVPN") "London" else name.removePrefix("GhostVPN ").ifBlank { "London" })
             views.setTextViewText(R.id.widget_ping, if (on && ping != null) "$ping ms" else "—")
             views.setTextViewText(R.id.widget_data, if (on) formatBytes(bytes) else "")

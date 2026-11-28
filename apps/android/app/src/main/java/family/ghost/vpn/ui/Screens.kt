@@ -2,6 +2,9 @@ package family.ghost.vpn.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,7 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,6 +143,14 @@ class GhostActions(
     val checkPassword: (String) -> Unit = {},
     val checkEmail: (String) -> Unit = {},
     val loadGames: () -> Unit = {},
+    val createInvite: (String) -> Unit = {},
+    val loadInvites: () -> Unit = {},
+    val revokeInvite: (String) -> Unit = {},
+    val clearNewInvite: () -> Unit = {},
+    val shareText: (String) -> Unit = {},
+    val copyText: (String, String) -> Unit = { _, _ -> },
+    val joinInvite: (String) -> Unit = {},
+    val clipboardText: () -> String = { "" },
     val boostGame: (String) -> Unit = {},
     val stopBoost: () -> Unit = {},
     val askDndPermission: () -> Unit = {},
@@ -150,6 +161,10 @@ val LocalGlobePhase = compositionLocalOf<Float?> { null }
 
 const val GHOSTFLIX_URL = "https://ghostflix.uk"
 const val GHOSTGAMES_URL = "https://ghostgames.app/ghostgames/"
+// Confirmed live: linked from the GhostApps hub footer, each with its own icon on ghostapps.org.
+const val GHOSTCHAT_URL = "https://ghostchat.pro"
+const val GHOSTAPPS_URL = "https://ghostapps.org"
+val GHOST_APP_URLS = setOf(GHOSTFLIX_URL, GHOSTGAMES_URL, GHOSTCHAT_URL, GHOSTAPPS_URL)
 
 sealed class Sheet {
     data object Servers : Sheet()
@@ -329,7 +344,7 @@ private fun HomeHero(state: UiState, actions: GhostActions, reducedMotion: Boole
         state.phase == Phase.Connecting -> "Opening the tunnel"
         state.setupError != null -> state.setupError
         state.message != null && state.phase == Phase.Error -> state.message
-        else -> "Tap the reaper to connect"
+        else -> "Tap to connect!"
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         AnimatedContent(title, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "title") {
@@ -346,12 +361,48 @@ private fun HomeHero(state: UiState, actions: GhostActions, reducedMotion: Boole
             !state.hasProfile -> "Set up and connect"
             else -> "Connect"
         }
+        val fill by animateFloatAsState(if (connected) 0f else 1f, if (reducedMotion) tween(0) else tween(520, easing = FastOutSlowInEasing), label = "connect-fill")
+        val labelColor by animateColorAsState(if (connected) Ghost.Cream else Ghost.Ink, tween(360), label = "connect-label-colour")
         Box(
-            Modifier.widthIn(max = 420.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
-                .then(if (connected) Modifier.glass(16.dp) else Modifier.background(Ghost.mintViolet))
-                .clickable(enabled = !busy, role = Role.Button) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); actions.toggle() },
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().height(52.dp)
+                .pressable(radius = 16.dp, enabled = !busy, role = Role.Button, haptic = HapticFeedbackConstants.LONG_PRESS, glow = if (connected) Ghost.Mint else Color.White) { actions.toggle() }
+                .glass(16.dp)
+                .drawBehind { drawRect(Ghost.mintViolet, alpha = fill) },
             contentAlignment = Alignment.Center,
-        ) { T(label, 17.sp, if (connected) Ghost.Cream else Ghost.Ink, FontWeight.SemiBold) }
+        ) {
+            AnimatedContent(
+                label,
+                transitionSpec = { (slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(240))) togetherWith (slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(140))) },
+                label = "connect-label",
+            ) { text -> T(text, 17.sp, labelColor, FontWeight.SemiBold) }
+        }
+        if (!state.hasProfile && !state.enrolling) {
+            Spacer(Modifier.height(14.dp))
+            JoinCard(state, actions)
+        }
+    }
+}
+
+/** For a new device with no tunnel: join with an invite link a friend sent. Tapping the link does this by itself. */
+@Composable
+fun JoinCard(state: UiState, actions: GhostActions) {
+    var text by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().glass(18.dp).padding(16.dp)) {
+        T("Have an invite?", 16.sp, Ghost.Cream, FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        T("Tap the link your friend sent and GhostVPN joins by itself. Or paste it here.", 13.sp, Ghost.Mute)
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = text, onValueChange = { text = it }, singleLine = true,
+            placeholder = { T("Paste your invite link", 14.sp, Ghost.Faint) },
+            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Ghost.Cream, unfocusedTextColor = Ghost.Cream, focusedBorderColor = Ghost.Mint, unfocusedBorderColor = Color(0x33FFFFFF), cursorColor = Ghost.Mint),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton("Paste", Modifier.weight(1f)) { text = actions.clipboardText().trim() }
+            SmallButton("Join", Modifier.weight(1f), primary = true, enabled = text.trim().length >= 12) { actions.joinInvite(text) }
+        }
     }
 }
 
@@ -379,7 +430,7 @@ private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> 
     }
     // Location, with live ping and a connection-quality indicator. Tap for the server picker.
     Row(
-        Modifier.fillMaxWidth().glass(18.dp).clickable(role = Role.Button, onClick = openServers).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().pressGlass(18.dp, role = Role.Button, onClick = openServers).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         UkFlag(30.dp)
@@ -406,7 +457,7 @@ private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> 
     }
     Spacer(Modifier.height(10.dp))
     Row(
-        Modifier.fillMaxWidth().glass(16.dp).clickable(enabled = connected, role = Role.Button) { actions.leakCheck() }.padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().pressGlass(16.dp, enabled = connected, role = Role.Button) { actions.leakCheck() }.padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T(if (state.leakChecking) "Checking…" else "Leak check", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
@@ -442,28 +493,30 @@ private fun HomeCards(state: UiState, actions: GhostActions, openServers: () -> 
     GhostApps(actions)
 }
 
-/** Shortcuts to the other Ghost apps. They open in the browser, through the tunnel. */
+/** Shortcuts to the other Ghost apps, with their real logos. They open in the browser, through the tunnel. */
 @Composable
 fun GhostApps(actions: GhostActions) {
     SectionLabel("More from Ghost")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        GhostAppCard("GhostFlix", "Films and series", "🎬", listOf(Color(0xFFE50914), Color(0xFF7A0BC0)), Modifier.weight(1f)) { actions.openUrl(GHOSTFLIX_URL) }
-        GhostAppCard("GhostGames", "Play in your browser", "🎮", listOf(Ghost.Mint, Ghost.Violet), Modifier.weight(1f)) { actions.openUrl(GHOSTGAMES_URL) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GhostAppTile("GhostFlix", R.drawable.app_ghostflix, Modifier.weight(1f)) { actions.openUrl(GHOSTFLIX_URL) }
+        GhostAppTile("GhostGames", R.drawable.app_ghostgames, Modifier.weight(1f)) { actions.openUrl(GHOSTGAMES_URL) }
+        GhostAppTile("GhostChat", R.drawable.app_ghostchat, Modifier.weight(1f)) { actions.openUrl(GHOSTCHAT_URL) }
+        GhostAppTile("GhostApps", R.drawable.app_ghostapps, Modifier.weight(1f)) { actions.openUrl(GHOSTAPPS_URL) }
     }
 }
 
 @Composable
-private fun GhostAppCard(title: String, body: String, emoji: String, colors: List<Color>, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.glass(16.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Open $title" }.padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun GhostAppTile(title: String, logo: Int, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.pressGlass(16.dp, role = Role.Button, onClick = onClick).semantics { contentDescription = "Open $title" }.padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) { T(emoji, 19.sp, Color.White) }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            T(title, 15.sp, Ghost.Cream, FontWeight.SemiBold, maxLines = 1)
-            T(body, 12.sp, Ghost.Mute, maxLines = 1)
-        }
+        Image(
+            painterResource(logo), contentDescription = null,
+            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(13.dp)),
+        )
+        Spacer(Modifier.height(6.dp))
+        T(title, 11.sp, Ghost.Cream, FontWeight.Medium, maxLines = 1, align = TextAlign.Center)
     }
 }
 
@@ -548,7 +601,7 @@ fun StatsScreen(state: UiState, actions: GhostActions) {
         T("  DNS lookups checked", 14.sp, Ghost.Mute, modifier = Modifier.weight(1f))
     }
     Spacer(Modifier.height(10.dp))
-    Column(Modifier.fillMaxWidth().glass(18.dp).clickable(enabled = state.connected && !state.speedRunning, role = Role.Button) { actions.speedTest() }.padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().pressGlass(18.dp, enabled = state.connected && !state.speedRunning, role = Role.Button) { actions.speedTest() }.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             T(if (state.speedRunning) "Testing…" else "Speed test", 16.sp, Ghost.Cream, FontWeight.Medium, Modifier.weight(1f))
             T(if (state.connected) "Tap to run" else "Connect first", 13.sp, Ghost.Mute)
@@ -618,23 +671,100 @@ private fun monthName(key: String): String {
 
 // ---------------------------------------------------------------- Invite
 
+private fun expiresIn(expiresAt: Double?): String {
+    if (expiresAt == null) return "No expiry"
+    val left = expiresAt - System.currentTimeMillis() / 1000.0
+    if (left <= 0) return "Expired"
+    val days = (left / 86400).toInt()
+    return if (days >= 1) "Expires in $days day${if (days == 1) "" else "s"}" else "Expires in ${((left / 3600).toInt()).coerceAtLeast(1)} h"
+}
+
 @Composable
 fun InviteScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit) {
     val layout = LocalLayout.current
+    val isAdmin = state.deviceAdmin || state.adminUnlocked
     AppHeader()
-    Title("Invite friends", "A private tunnel for you and a few friends.")
-    val qr = remember { qrBitmap(DOWNLOAD_LINK, 600).asImageBitmap() }
-    Column(Modifier.fillMaxWidth().glass(22.dp).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(if (layout.wide) 260.dp else 220.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(10.dp)) {
-            Image(qr, contentDescription = "QR code for the GhostVPN download page", modifier = Modifier.fillMaxSize())
+    Title("Invite friends", if (isAdmin) "One tap and they're in." else "A private tunnel for you and a few friends.")
+    if (isAdmin) {
+        var label by rememberSaveable { mutableStateOf("") }
+        Column(Modifier.fillMaxWidth().glass(22.dp, strong = true).padding(18.dp)) {
+            T("New one-time invite", 17.sp, Ghost.Cream, FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            T("Works once, then stops. Expires in 7 days. When they open the link, GhostVPN installs, joins and connects.", 13.sp, Ghost.Mute)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = label, onValueChange = { label = it.take(20) }, singleLine = true,
+                placeholder = { T("Who is it for? (for example Sam)", 14.sp, Ghost.Faint) },
+                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Ghost.Cream, unfocusedTextColor = Ghost.Cream, focusedBorderColor = Ghost.Mint, unfocusedBorderColor = Color(0x33FFFFFF), cursorColor = Ghost.Mint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            SmallButton(if (state.inviteBusy) "Making invite…" else "Create invite link", Modifier.fillMaxWidth(), primary = true, enabled = !state.inviteBusy) { actions.createInvite(label.trim()) }
+            state.inviteError?.let {
+                Spacer(Modifier.height(8.dp))
+                T(it, 13.sp, Ghost.Warn)
+            }
+        }
+        AnimatedVisibility(
+            visible = state.newInvite != null,
+            enter = fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 6 } + scaleIn(tween(320), initialScale = 0.96f),
+            exit = fadeOut(tween(160)),
+        ) {
+            val invite = state.newInvite
+            if (invite != null) {
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp).glass(22.dp).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val qr = remember(invite.url) { qrBitmap(invite.url, 600).asImageBitmap() }
+                    T("Invite for ${invite.label}", 16.sp, Ghost.Cream, FontWeight.SemiBold)
+                    T("Single use · ${expiresIn(invite.expiresAt).lowercase()}", 13.sp, Ghost.Mint)
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.size(if (layout.wide) 240.dp else 200.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(10.dp)) {
+                        Image(qr, contentDescription = "QR code for this invite", modifier = Modifier.fillMaxSize())
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().glass(12.dp).padding(12.dp)) { T(invite.url.removePrefix("https://"), 13.sp, Ghost.Mute, maxLines = 1) }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SmallButton("Copy", Modifier.weight(1f)) { actions.copyText("GhostVPN invite", invite.message) }
+                        SmallButton("Share", Modifier.weight(1f), primary = true) { actions.shareText(invite.message) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SmallButton("Done", Modifier.fillMaxWidth()) { actions.clearNewInvite() }
+                }
+            }
+        }
+        if (state.invites.isNotEmpty()) {
+            SectionLabel("Waiting to be used")
+            state.invites.forEach { item ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(16.dp).padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        T(item.label, 15.sp, Ghost.Cream, FontWeight.Medium, maxLines = 1)
+                        T("${expiresIn(item.expiresAt)} · ${item.prefix}…", 12.sp, Ghost.Mute, maxLines = 1)
+                    }
+                    SmallButton("Revoke") { actions.revokeInvite(item.prefix) }
+                }
+            }
         }
         Spacer(Modifier.height(14.dp))
-        Box(Modifier.fillMaxWidth().glass(12.dp).padding(12.dp)) { T(DOWNLOAD_LINK.removePrefix("https://"), 13.sp, Ghost.Mute, maxLines = 1) }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallButton("Copy link", Modifier.weight(1f)) { actions.copyLink() }
-            SmallButton("Share", Modifier.weight(1f), primary = true) { actions.shareLink() }
+        NavRow("Share the app download link", "", onClick = { actions.shareLink() })
+    } else {
+        val qr = remember { qrBitmap(DOWNLOAD_LINK, 600).asImageBitmap() }
+        Column(Modifier.fillMaxWidth().glass(22.dp).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(if (layout.wide) 260.dp else 220.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(10.dp)) {
+                Image(qr, contentDescription = "QR code for the GhostVPN download page", modifier = Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().glass(12.dp).padding(12.dp)) { T(DOWNLOAD_LINK.removePrefix("https://"), 13.sp, Ghost.Mute, maxLines = 1) }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SmallButton("Copy link", Modifier.weight(1f)) { actions.copyLink() }
+                SmallButton("Share", Modifier.weight(1f), primary = true) { actions.shareLink() }
+            }
         }
+        Spacer(Modifier.height(8.dp))
+        T("This shares the download page. To bring in a friend, ask an admin for a one-time invite link.", 13.sp, Ghost.Faint, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     Spacer(Modifier.height(14.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -643,8 +773,6 @@ fun InviteScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit) {
         val n = state.online
         T(if (n == null) "Friends online: —" else if (n == 1) "1 device online" else "$n devices online", 15.sp, Ghost.Mute)
     }
-    Spacer(Modifier.height(8.dp))
-    T("They scan it, install GhostVPN and open it. It links itself to London and connects. Nothing else to set up.", 14.sp, Ghost.Faint, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(14.dp))
     NavRow("Manage friends", if (state.adminUnlocked) "Admin" else "Locked", onClick = onAdmin)
 }
@@ -666,7 +794,7 @@ fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit, o
                     Column(
                         Modifier.weight(1f).glass(16.dp, strong = on)
                             .then(if (on) Modifier.border(1.5.dp, theme.accent, RoundedCornerShape(16.dp)) else Modifier)
-                            .clickable(role = Role.RadioButton) { actions.setTheme(theme.id) }
+                            .pressable(role = Role.RadioButton) { actions.setTheme(theme.id) }
                             .semantics { contentDescription = "${theme.label} theme" + if (on) ", selected" else "" }
                             .padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -700,7 +828,7 @@ fun SettingsScreen(state: UiState, actions: GhostActions, onAdmin: () -> Unit, o
             if (state.dataAlerts) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5, 10, 25, 50, 100).forEach { gb ->
-                        Box(Modifier.clip(RoundedCornerShape(50)).clickable { actions.setDataAlertGb(gb) }) { Chip("$gb GB", state.dataAlertGb == gb) }
+                        Box(Modifier.clip(RoundedCornerShape(50)).pressable { actions.setDataAlertGb(gb) }) { Chip("$gb GB", state.dataAlertGb == gb) }
                     }
                 }
             }
@@ -807,7 +935,7 @@ fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
                 live.forEach { peer ->
                     Row(
                         Modifier.clip(RoundedCornerShape(50)).background(Ghost.Mint.copy(alpha = 0.1f)).border(1.dp, Ghost.Mint.copy(alpha = 0.3f), RoundedCornerShape(50))
-                            .clickable { open(Sheet.EditPeer(peer.clientId)) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                            .pressable { open(Sheet.EditPeer(peer.clientId)) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Avatar(peer.avatar, 28.dp)
@@ -824,7 +952,7 @@ fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
         if (state.peers.isEmpty()) T(state.adminError ?: if (state.adminBusy) "Loading…" else "No devices yet.", 14.sp, Ghost.Mute, modifier = Modifier.padding(16.dp))
         state.peers.forEachIndexed { index, peer ->
             if (index > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Color(0x12FFFFFF)))
-            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(Sheet.EditPeer(peer.clientId)) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(Modifier.fillMaxWidth().pressable(role = Role.Button) { open(Sheet.EditPeer(peer.clientId)) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Avatar(peer.avatar, 38.dp, ring = peer.online)
                     Spacer(Modifier.width(12.dp))
@@ -864,7 +992,7 @@ fun AdminScreen(state: UiState, actions: GhostActions, open: (Sheet) -> Unit) {
     T("Tap a device to rename it, set a monthly data cap, disconnect or ban it, or make it an admin. Disconnect and ban are reversible.", 13.sp, Ghost.Faint)
     if (!state.deviceAdmin) {
         Spacer(Modifier.height(12.dp))
-        T("Lock admin", 14.sp, Ghost.Mute, modifier = Modifier.clickable { actions.lockAdmin() }.padding(4.dp))
+        T("Lock admin", 14.sp, Ghost.Mute, modifier = Modifier.pressable { actions.lockAdmin() }.padding(4.dp))
     }
 }
 

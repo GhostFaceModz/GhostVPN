@@ -135,7 +135,7 @@ private fun ServersSheet(state: UiState, actions: GhostActions, onClose: () -> U
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(16.dp, strong = selected)
                     .then(if (selected) Modifier.border(1.dp, Ghost.Mint.copy(alpha = 0.6f), RoundedCornerShape(16.dp)) else Modifier)
-                    .clickable(role = Role.RadioButton) { actions.selectServer(server.entry.id); onClose() }
+                    .pressable(role = Role.RadioButton) { actions.selectServer(server.entry.id); onClose() }
                     .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -183,7 +183,7 @@ private fun ColumnScope.AppsSheet(state: UiState, actions: GhostActions, onClose
             val on = app.packageName in state.excludedApps
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Checkbox) { actions.setExcluded(app.packageName, !on) }
+                    .pressable(role = Role.Checkbox) { actions.setExcluded(app.packageName, !on) }
                     .semantics { stateDescription = if (on) "Skips VPN" else "Protected" }
                     .heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -222,7 +222,7 @@ private fun AvatarPicker(selected: String, onPick: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AVATARS.forEach { (id, _) ->
             Box(
-                Modifier.clip(CircleShape).clickable(role = Role.RadioButton) { onPick(id) }
+                Modifier.clip(CircleShape).pressable(role = Role.RadioButton) { onPick(id) }
                     .semantics { contentDescription = id + if (id == selected) ", selected" else "" },
             ) { Avatar(id, 48.dp, ring = id == selected) }
         }
@@ -271,7 +271,7 @@ private fun PeerSheet(state: UiState, id: String, actions: GhostActions, onClose
         SectionLabel("Monthly data cap")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.0, 5.0, 10.0, 25.0, 50.0, 100.0).forEach { gb ->
-                Box(Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.RadioButton) { cap = gb }) {
+                Box(Modifier.clip(RoundedCornerShape(50)).pressable(role = Role.RadioButton) { cap = gb }) {
                     Chip(if (gb == 0.0) "No cap" else "${gb.toInt()} GB", cap == gb)
                 }
             }
@@ -317,7 +317,7 @@ private fun ChoiceRow(title: String, body: String, selected: Boolean, onClick: (
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(14.dp, strong = selected)
             .then(if (selected) Modifier.border(1.dp, Ghost.Mint.copy(alpha = 0.55f), RoundedCornerShape(14.dp)) else Modifier)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .pressable(role = Role.RadioButton, onClick = onClick)
             .semantics { stateDescription = if (selected) "Selected" else "Not selected" }
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,

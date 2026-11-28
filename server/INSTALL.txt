@@ -22,3 +22,19 @@ Passwords and the certificate fingerprint land in:
 Add a friend:
 
   sudo /opt/ghostvpn/ghostvpn-invite.sh create "Sam"
+
+One-tap invite links (optional, 1.7.1)
+--------------------------------------
+
+Admin devices can create a one-time invite from the app's Invite tab. For a
+link friends can tap (https://YOUR-HOST/i/CODE) you need a hostname that points
+at this server, with ports 80 and 443 open:
+
+  sudo ufw allow 80/tcp && sudo ufw allow 443/tcp
+  sudo cp /opt/ghostvpn/caddy-sites/invite.caddy.example /opt/ghostvpn/caddy-sites/invite.caddy
+  # edit the hostname in invite.caddy, then:
+  echo 'INVITE_WEB_HOST=YOUR-HOST' | sudo tee -a /opt/ghostvpn/secrets/api.env
+  echo 'APP_CERT_SHA256=<SHA-256 of the app signing certificate, AA:BB:...>' | sudo tee -a /opt/ghostvpn/secrets/api.env
+  cd /opt/ghostvpn && sudo docker compose up -d
+
+Without INVITE_WEB_HOST the app still makes one-time ghostvpn:// invites.

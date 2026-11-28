@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -100,9 +101,10 @@ fun GlassNav(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit, modifier: Modifier
                     .offset(x = indicatorX)
                     .width(indicatorW)
                     .fillMaxHeight()
+                    .shadow(10.dp, shape, ambientColor = mint.copy(alpha = 0.55f), spotColor = violet.copy(alpha = 0.7f))
                     .clip(shape)
                     .background(Brush.horizontalGradient(listOf(mint, violet)))
-                    .drawBehind { drawRect(Color.White.copy(alpha = 0.10f), size = Size(size.width, size.height / 2)) },
+                    .drawBehind { drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width, size.height / 2)) },
             )
         }
         Row(Modifier.fillMaxWidth().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
@@ -110,13 +112,16 @@ fun GlassNav(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit, modifier: Modifier
                 val selected = item == tab
                 val weight by animateFloatAsState(if (selected) 1.9f else 1f, if (reducedMotion) tween(0) else spring(dampingRatio = 0.8f), label = "weight")
                 val scale by animateFloatAsState(if (selected) 1.12f else 1f, if (reducedMotion) tween(0) else spring(dampingRatio = 0.38f, stiffness = 420f), label = "bounce")
+                val itemSource = remember { MutableInteractionSource() }
+                val itemPressed by itemSource.collectIsPressedAsState()
+                val squeeze by animateFloatAsState(if (itemPressed && !reducedMotion) 0.84f else 1f, if (reducedMotion) tween(0) else spring(dampingRatio = 0.4f, stiffness = 520f), label = "squeeze")
                 Row(
                     Modifier
                         .weight(weight)
                         .fillMaxHeight()
                         .clip(shape)
                         .onGloballyPositioned { bounds[item] = it.positionInParent().x to it.size.width.toFloat() }
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
+                        .clickable(interactionSource = itemSource, indication = null, role = Role.Tab) {
                             if (!selected) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             onTab(item)
                         }
@@ -125,7 +130,7 @@ fun GlassNav(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit, modifier: Modifier
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val tint = if (selected) Ghost.Ink else Ghost.Cream.copy(alpha = 0.78f)
-                    Box(Modifier.size(24.dp).scale(scale), contentAlignment = Alignment.Center) { NavIcon(item, selected, tint) }
+                    Box(Modifier.size(24.dp).scale(scale * squeeze), contentAlignment = Alignment.Center) { NavIcon(item, selected, tint) }
                     AnimatedVisibility(
                         visible = selected,
                         enter = fadeIn(tween(220, delayMillis = 60)) + expandHorizontally(tween(260)),

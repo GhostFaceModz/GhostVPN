@@ -26,7 +26,7 @@ class MainActivity : FragmentActivity() {
             val viewModel: GhostViewModel = viewModel()
             LaunchedEffect(inviteLink) {
                 val link = inviteLink
-                if (link != null && link.startsWith("ghostvpn://")) viewModel.importText(link)
+                if (link != null && (link.startsWith("ghostvpn://") || link.startsWith("https://"))) viewModel.importText(link)
             }
             GhostVpnApp(viewModel, toggleRequest)
         }

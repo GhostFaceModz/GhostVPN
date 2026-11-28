@@ -101,7 +101,7 @@ abstract class ShotsBase(private val width: String) {
         myName = "Zane",
         myAvatar = "reaper",
         tourDone = true,
-        version = "1.7.0",
+        version = "1.7.1",
         homeLat = 53.48, homeLon = -2.24, homeCity = "Manchester",
         achievements = setOf("first", "gb1", "ads1k", "speed", "night", "style", "boost"),
         speedBoost = true, mtu = 1440, scheduleOn = true, scheduleStart = 22 * 60, scheduleEnd = 7 * 60, overlay = true,
@@ -275,7 +275,32 @@ abstract class ShotsBase(private val width: String) {
 
     @Test fun stats() = shot("android-stats", connected, Tab.Stats)
 
-    @Test fun invite() = shot("android-invite", connected, Tab.Invite)
+    @Test fun invite() = shot(
+        "android-invite",
+        connected.copy(
+            newInvite = family.ghost.vpn.ui.NewInvite("Sam", "https://ghost.example/i/K7QX-2M9D-HT4P", "ghostvpn://import", "Join my London VPN", System.currentTimeMillis() / 1000.0 + 7 * 86400),
+            invites = listOf(
+                family.ghost.vpn.ui.PendingInvite("N4PW", "Maya-tablet", System.currentTimeMillis() / 1000.0 + 5 * 86400, 0, 1, false),
+                family.ghost.vpn.ui.PendingInvite("R8CD", "Luis", System.currentTimeMillis() / 1000.0 + 2 * 86400, 0, 1, false),
+            ),
+        ),
+        Tab.Invite,
+    )
+
+    @Test fun invitePending() = shot(
+        "android-invite-pending",
+        connected.copy(invites = listOf(
+            family.ghost.vpn.ui.PendingInvite("N4PW", "Maya-tablet", System.currentTimeMillis() / 1000.0 + 5 * 86400, 0, 1, false),
+            family.ghost.vpn.ui.PendingInvite("R8CD", "Luis", System.currentTimeMillis() / 1000.0 + 2 * 86400, 0, 1, false),
+        )),
+        Tab.Invite, scrollTo = "Maya-tablet", extraPx = 200f,
+    )
+
+    @Test fun inviteCreate() = shot("android-invite-create", connected, Tab.Invite)
+
+    @Test fun inviteFriend() = shot("android-invite-friend", connected.copy(deviceAdmin = false, adminUnlocked = false), Tab.Invite)
+
+    @Test fun join() = shot("android-join", connected.copy(phase = Phase.Idle, hasProfile = false, pingMs = null, downBps = 0, upBps = 0, connectedAt = 0, ipHidden = null, dnsHidden = null, history = emptyList(), setupError = "Ask a friend for a GhostVPN invite link, then tap it or paste it below."), Tab.Home)
 
     @Test fun settings() = shot("android-settings", connected, Tab.Settings)
 

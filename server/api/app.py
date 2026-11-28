@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 CODE_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$")
 GROUP_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){3}$")
@@ -39,7 +39,7 @@ PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}={0,2}$")
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_BODY = 8192
-VERSION = "1.6.0"
+VERSION = "1.7.1"
 AVATARS = {"ghost", "reaper", "skull", "bat", "moon", "flame", "bolt", "star", "crown", "gem", "cat", "fox"}
 
 
@@ -77,6 +77,11 @@ class Settings:
     adguard_password: str = ""
     auto_admin_names: str = ""
     profiles_path: Path = Path("/data/profiles.json")
+    # Public https host for one-tap invite links (a real certificate, port 443).
+    invite_web_host: str = ""
+    # SHA-256 of the app signing certificate, for Android app links (assetlinks.json).
+    app_cert_sha256: str = ""
+    github_repo: str = "GhostFaceModz/GhostVPN"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -106,6 +111,9 @@ class Settings:
             adguard_password=os.environ.get("ADGUARD_PASSWORD", "").strip(),
             auto_admin_names=os.environ.get("AUTO_ADMIN_NAMES", "").strip(),
             profiles_path=Path(os.environ.get("PROFILES_PATH", "/data/profiles.json")),
+            invite_web_host=os.environ.get("INVITE_WEB_HOST", "").strip().lower(),
+            app_cert_sha256=os.environ.get("APP_CERT_SHA256", "").strip().upper(),
+            github_repo=os.environ.get("GITHUB_REPO", "GhostFaceModz/GhostVPN").strip(),
         )
 
 
@@ -146,6 +154,13 @@ def invite_link(settings: Settings, code: str) -> str:
         f"&code={code}"
         f"&pin={pin}"
     )
+
+
+def invite_web_url(settings: Settings, code: str) -> str:
+    """The https one-tap link, or "" when no public host is configured."""
+    if not settings.invite_web_host:
+        return ""
+    return f"https://{settings.invite_web_host}/i/{code}"
 
 
 class InviteStore:
@@ -206,6 +221,22 @@ class InviteStore:
                     }
                 )
             return rows
+
+    def status(self, code: str) -> str:
+        """ok, used, expired or invalid. Never changes anything."""
+        normalized = code.strip().upper()
+        if not CODE_RE.match(normalized):
+            return "invalid"
+        digest = code_hash(normalized)
+        with self._lock:
+            match = next((item for item in self._invites if hmac.compare_digest(item["hash"], digest)), None)
+        if match is None:
+            return "invalid"
+        if _expired(match):
+            return "expired"
+        if match["uses"] >= match["maxUses"]:
+            return "used"
+        return "ok"
 
     def revoke(self, code_or_prefix: str) -> dict[str, Any]:
         needle = code_or_prefix.strip().upper()
@@ -631,6 +662,161 @@ class RateLimiter:
             self._hits[key] = recent
 
 
+# ---------------------------------------------------------------- one-tap invite page
+
+PAGE_LIMITER = RateLimiter(limit=90, window=600.0)
+_release_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_release_lock = threading.Lock()
+
+
+def latest_downloads(repo: str, opener: Callable[..., Any] | None = None) -> dict[str, str]:
+    """Direct links to the newest APK and Windows installer, cached for 15 minutes.
+
+    Falls back to the releases page when GitHub can't be reached.
+    """
+    page = f"https://github.com/{repo}/releases/latest"
+    now = time.time()
+    with _release_lock:
+        cached = _release_cache.get("value")
+        if cached and now - float(_release_cache["at"]) < 900:
+            return cached
+    result = {"page": page, "apk": page, "exe": page, "version": ""}
+    try:
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/releases/latest",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ghostvpn-invite"},
+        )
+        with (opener or urllib.request.urlopen)(request, timeout=4) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        result["version"] = str(data.get("tag_name") or "").lstrip("v")
+        for asset in data.get("assets", []):
+            name = str(asset.get("name") or "")
+            url = str(asset.get("browser_download_url") or "")
+            if not url.startswith(f"https://github.com/{repo}/"):
+                continue
+            if name.lower().endswith(".apk"):
+                result["apk"] = url
+            elif name.lower().endswith(".exe"):
+                result["exe"] = url
+    except Exception:
+        with _release_lock:
+            if cached:
+                return cached
+        return result
+    with _release_lock:
+        _release_cache["at"] = now
+        _release_cache["value"] = result
+    return result
+
+
+def _esc(value: str) -> str:
+    return (
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+    )
+
+
+PAGE_CSS = """
+*{box-sizing:border-box;margin:0}
+html,body{min-height:100%}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#eef0ff;background:#07080d;
+background-image:radial-gradient(900px 600px at 15% -10%,rgba(124,92,255,.35),transparent 60%),
+radial-gradient(800px 600px at 110% 10%,rgba(0,214,170,.22),transparent 60%),
+radial-gradient(700px 500px at 50% 120%,rgba(255,92,170,.18),transparent 60%);
+display:flex;justify-content:center;padding:28px 16px;-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:440px}
+.glass{background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.14);
+border-radius:24px;backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%);
+box-shadow:0 18px 50px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12)}
+.hero{padding:30px 24px 24px;text-align:center}
+.ghost{width:84px;height:84px;margin:0 auto 14px;filter:drop-shadow(0 8px 24px rgba(124,92,255,.6))}
+h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
+.sub{margin-top:8px;color:#aab0d0;font-size:15px;line-height:1.45}
+.step{margin-top:14px;padding:18px 18px 16px}
+.step h2{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:#8d94bd;font-weight:600;margin-bottom:12px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:15px 18px;border-radius:16px;border:1px solid rgba(255,255,255,.16);
+background:rgba(255,255,255,.07);color:#eef0ff;font-size:16px;font-weight:600;text-decoration:none;cursor:pointer;font-family:inherit}
+.btn+.btn{margin-top:10px}
+.btn.primary{background:linear-gradient(135deg,#7c5cff,#00d6aa);border-color:transparent;color:#06070c;box-shadow:0 10px 30px rgba(124,92,255,.45)}
+.btn.hl{border-color:rgba(0,214,170,.7);box-shadow:0 0 0 3px rgba(0,214,170,.15)}
+.note{margin-top:10px;font-size:13px;color:#8d94bd;line-height:1.45}
+.state{padding:22px;text-align:center;margin-top:14px}
+.state b{display:block;font-size:18px;margin-bottom:6px}
+.ok{color:#00d6aa}
+.copied{color:#00d6aa;font-size:13px;margin-top:8px;min-height:18px;text-align:center}
+footer{margin-top:18px;text-align:center;color:#6c7399;font-size:12px}
+"""
+
+GHOST_SVG = (
+    '<svg class="ghost" viewBox="0 0 96 96" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#9d86ff"/><stop offset="1" stop-color="#00d6aa"/></linearGradient></defs>'
+    '<path d="M48 8C28 8 16 23 16 42v38c0 4 4 6 7 3l7-7 8 8c2 2 5 2 7 0l3-4 3 4c2 2 5 2 7 0l8-8 7 7c3 3 7 1 7-3V42C80 23 68 8 48 8z" fill="url(#g)"/>'
+    '<circle cx="37" cy="42" r="6" fill="#07080d"/><circle cx="59" cy="42" r="6" fill="#07080d"/>'
+    '<path d="M40 58c4 5 12 5 16 0" stroke="#07080d" stroke-width="4" stroke-linecap="round" fill="none"/></svg>'
+)
+
+
+def render_invite_page(settings: Settings, code: str, state: str, downloads: dict[str, str], user_agent: str = "") -> str:
+    name = _esc(settings.server_name)
+    ua = user_agent.lower()
+    android = "android" in ua
+    windows = "windows" in ua
+    deep = (
+        f"ghostvpn://import?host={settings.public_host}&port={settings.public_api_port}"
+        f"&code={code}&pin={settings.cert_sha256}"
+    )
+    head = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#07080d">'
+        f"<title>Join {name} on GhostVPN</title><style>{PAGE_CSS}</style></head><body><main>"
+    )
+    hero = (
+        f'<div class="glass hero">{GHOST_SVG}<h1>Join {name}</h1>'
+        '<p class="sub">A private VPN for friends. Install the app, open it, and you are connected. Nothing to type.</p></div>'
+    )
+    if state != "ok":
+        reasons = {
+            "used": ("This invite was already used", "Each invite works once. Ask for a fresh one."),
+            "expired": ("This invite has expired", "Invites last a few days. Ask for a fresh one."),
+        }
+        title, text = reasons.get(state, ("This invite isn't valid", "Check the link, or ask for a new one."))
+        body = f'<div class="glass state"><b>{_esc(title)}</b><span class="sub">{_esc(text)}</span></div>'
+        return head + hero + body + "<footer>GhostVPN</footer></main></body></html>"
+
+    if android:
+        host_path = deep[len("ghostvpn://"):]
+        fallback = quote(downloads["apk"], safe="")
+        open_href = f"intent://{host_path}#Intent;scheme=ghostvpn;package=family.ghost.vpn;S.browser_fallback_url={fallback};end"
+    else:
+        open_href = deep
+    apk_cls = "btn hl" if android else "btn"
+    exe_cls = "btn hl" if windows else "btn"
+    version = _esc(downloads.get("version", ""))
+    vtext = f" (v{version})" if version else ""
+    steps = (
+        '<div class="glass step"><h2>1 &middot; Get the app</h2>'
+        f'<a class="{apk_cls}" id="apk" href="{_esc(downloads["apk"])}">Android app{vtext}</a>'
+        f'<a class="{exe_cls}" id="exe" href="{_esc(downloads["exe"])}">Windows app{vtext}</a>'
+        '<p class="note">Tapping a download copies your invite. When GhostVPN opens for the first time it finds the invite and joins by itself.</p>'
+        "</div>"
+        '<div class="glass step"><h2>2 &middot; Open your invite</h2>'
+        f'<a class="btn primary" id="open" href="{_esc(open_href)}">Open in GhostVPN</a>'
+        '<button class="btn" id="copy" type="button">Copy invite</button>'
+        '<div class="copied" id="copied"></div>'
+        '<p class="note">Already installed? Tap Open. This invite works once and then stops working.</p></div>'
+    )
+    script = (
+        "<script>(function(){var invite=" + json.dumps(deep) + ";"
+        "function copy(){var done=function(){var e=document.getElementById('copied');e.textContent='Invite copied. Open GhostVPN to join.';};"
+        "try{if(navigator.clipboard&&navigator.clipboard.writeText){return navigator.clipboard.writeText(invite).then(done,function(){});}}catch(e){}"
+        "try{var t=document.createElement('textarea');t.value=invite;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);done();}catch(e){}}"
+        "['apk','exe','copy'].forEach(function(id){document.getElementById(id).addEventListener('click',copy);});"
+        "})();</script>"
+    )
+    return head + hero + steps + "<footer>GhostVPN &middot; private, invite only</footer>" + script + "</main></body></html>"
+
+
+
 class App:
     def __init__(self, settings: Settings, store: InviteStore, wg: Any, limiter: RateLimiter | None = None) -> None:
         self.settings = settings
@@ -741,6 +927,42 @@ class App:
             code = route.rsplit("/", 1)[-1]
             return {"revoked": self.store.revoke(code)}
         raise ApiError(404, "not_found", "No such GhostVPN API route.")
+
+    def page(self, path: str, headers: dict[str, str], client_ip: str) -> tuple[int, str, dict[str, str], bytes] | None:
+        """Public HTML and well-known files. Returns None when the path isn't one of them."""
+        if path == "/.well-known/assetlinks.json":
+            if not self.settings.app_cert_sha256:
+                return 404, "application/json", {}, b"[]"
+            links = [
+                {
+                    "relation": ["delegate_permission/common.handle_all_urls"],
+                    "target": {
+                        "namespace": "android_app",
+                        "package_name": "family.ghost.vpn",
+                        "sha256_cert_fingerprints": [self.settings.app_cert_sha256],
+                    },
+                }
+            ]
+            return 200, "application/json", {"Cache-Control": "public, max-age=3600"}, json.dumps(links).encode("utf-8")
+        if path.startswith("/i/"):
+            try:
+                PAGE_LIMITER.check(f"page:{client_ip}")
+            except ApiError:
+                return 429, "text/plain; charset=utf-8", {}, b"Too many requests. Try again in a few minutes."
+            code = path[3:].strip().upper()
+            state = self.store.status(code)
+            downloads = latest_downloads(self.settings.github_repo) if state == "ok" else {}
+            lower = {k.lower(): v for k, v in headers.items()}
+            html = render_invite_page(self.settings, code if state == "ok" else "", state, downloads, lower.get("user-agent", ""))
+            extra = {
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Robots-Tag": "noindex, nofollow",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'",
+            }
+            return 200, "text/html; charset=utf-8", extra, html.encode("utf-8")
+        return None
 
     def _require_admin(self, headers: dict[str, str], method: str = "", route: str = "") -> str:
         """Admin token, or a signed request from a device flagged admin. Returns the device id or ""."""
@@ -993,13 +1215,17 @@ class App:
         created = self.store.create(label, max_uses, expires_at)
         code = created["code"]
         link = invite_link(self.settings, code)
+        web = invite_web_url(self.settings, code)
         return {
             "code": code,
+            "prefix": code.split("-", 1)[0],
             "label": label,
             "maxUses": max_uses,
             "expiresAt": expires_at,
+            "createdAt": created["record"]["createdAt"],
             "invite": link,
-            "message": friend_message(self.settings.server_name, link),
+            "url": web,
+            "message": friend_message(self.settings.server_name, link, web),
         }
 
     def _redeem(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -1216,7 +1442,13 @@ def session_from_config(config: str) -> dict[str, Any]:
     }
 
 
-def friend_message(server_name: str, link: str) -> str:
+def friend_message(server_name: str, link: str, web: str = "") -> str:
+    if web:
+        return (
+            f"Join my {server_name} VPN: tap this link, install GhostVPN, open it and you're connected.\n\n"
+            f"{web}\n\n"
+            "It works once and expires in a few days. Don't post it anywhere public."
+        )
     return (
         f"Here's your {server_name} tunnel. In the GhostVPN app, choose Add a tunnel and paste this:\n\n"
         f"{link}\n\n"
@@ -1244,8 +1476,27 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             # Access log without request bodies, so invite codes never land here.
             print(f"{self.address_string()} {fmt % args}", flush=True)
 
+        def do_HEAD(self) -> None:  # noqa: N802
+            self._dispatch()
+
+        def _send_page(self, status: int, ctype: str, extra: dict[str, str], raw: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            for key, value in extra.items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(raw)
+
         def _dispatch(self) -> None:
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
+            if self.command in ("GET", "HEAD") and (path.startswith("/i/") or path.startswith("/.well-known/")):
+                forwarded_for = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+                result = app.page(path, {k: v for k, v in self.headers.items()}, forwarded_for or self.client_address[0])
+                if result is not None:
+                    self._send_page(*result)
+                    return
             if self.command == "GET" and path == "/v1/speedtest":
                 try:
                     app.limiter.check(f"speed:{self.client_address[0]}")

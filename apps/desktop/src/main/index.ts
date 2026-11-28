@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +6,7 @@ import path from "node:path";
 import { BAKED, serverReady } from "../shared/baked";
 import type { AppState, DnsMode, Filters, GeoSpot, ImportResult, LeakState, MeInfo, ProfileSummary, ScheduleInfo, ServerView, ThemeId, TunnelPhase, UpdateInfo } from "../shared/types";
 import { ACHIEVEMENTS, DNS_SERVERS, inWindow, isIpv4, streak, unlocked } from "../shared/achievements";
-import { allowedIpsExcluding, parseWgConfig } from "../shared/wg";
+import { allowedIpsExcluding, looksLikeInvite, parseWebInvite, parseWgConfig } from "../shared/wg";
 import { deviceHeaders } from "./deviceauth";
 import { checkPin, download, hashPin, helloAvailable, helloVerify, latestRelease, newer, publicIpAny, resolveAd, resolveExcludes, runInstaller, tcpPing } from "./extras";
 import { inviteFromText, InviteError, requestPinned } from "./invite";
@@ -297,6 +297,9 @@ function broadcast(): void {
 }
 
 function friendly(error: unknown): string {
+  if (error instanceof InviteError && /no longer accepted/i.test(error.message)) {
+    return "Ask a friend for a GhostVPN invite link, then click it or paste it on the Home page.";
+  }
   if (error instanceof TunnelError || error instanceof InviteError) return error.message;
   if (error instanceof Error && error.message) return error.message;
   return "Something went wrong with the tunnel.";
@@ -450,7 +453,7 @@ function invite(): { host: string; port: number; code: string; pin: string } {
 }
 
 /** Admin calls: signed by this device's key when it's an admin device, else the token. */
-function adminRequest(route: string, method: "GET" | "POST", json?: unknown): ReturnType<typeof requestPinned> {
+function adminRequest(route: string, method: "GET" | "POST" | "DELETE", json?: unknown): ReturnType<typeof requestPinned> {
   const config = persisted.profile?.configText;
   if (me?.admin && config) {
     return requestPinned(invite(), os.hostname(), { path: route, method, json: method === "POST" ? json ?? {} : undefined, headers: deviceHeaders(config, method, route) });
@@ -642,8 +645,10 @@ async function importText(text: string): Promise<ImportResult> {
   try {
     let config = trimmed;
     let name = "GhostVPN";
-    if (/ghostvpn:\/\/import/i.test(trimmed)) {
-      const invite = inviteFromText(trimmed);
+    const webCode = parseWebInvite(trimmed);
+    if (webCode || /ghostvpn:\/\/import/i.test(trimmed)) {
+      if (webCode && !serverReady()) throw new InviteError("This build isn't linked to the London server yet. Update GhostVPN.");
+      const invite = webCode ? { host: BAKED.host, port: BAKED.port, code: webCode, pin: BAKED.certPin } : inviteFromText(trimmed);
       const redeemed = await requestPinned(invite, os.hostname());
       config = redeemed.config;
       name = redeemed.serverName;
@@ -675,6 +680,18 @@ async function importText(text: string): Promise<ImportResult> {
     return { ok: false, message: message ?? undefined, state: snapshot() };
   }
 }
+
+/** An invite arrived (tapped link, pasted, or found on the clipboard): redeem it and connect. */
+async function joinLink(text: string): Promise<ImportResult> {
+  const result = await importText(text);
+  if (result.ok) {
+    void refreshMe();
+    void connect();
+  }
+  return result;
+}
+
+const GHOST_APP_URLS = ["https://ghostflix.uk", "https://ghostgames.app/ghostgames/", "https://ghostchat.pro", "https://ghostapps.org"];
 
 function endpointHost(endpoint: string): string {
   return endpoint.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
@@ -717,7 +734,7 @@ if (!gotLock) {
 } else {
   app.on("second-instance", (_event, argv) => {
     const link = argv.find((arg) => arg.startsWith("ghostvpn://"));
-    if (link) windowRef?.webContents.send("invite", link);
+    if (link) void joinLink(link);
     if (windowRef) {
       if (windowRef.isMinimized()) windowRef.restore();
       windowRef.focus();
@@ -774,7 +791,7 @@ if (!gotLock) {
     setInterval(() => {
       void refreshStatus();
     }, 2000);
-    void maybeAutoConnect();
+    void startupJoin().then((handled) => { if (!handled) void maybeAutoConnect(); });
     void refreshMe();
     void pingServer();
     void refreshGeo();
@@ -789,6 +806,26 @@ if (!gotLock) {
     }, 60_000);
     checkAchievements();
   });
+}
+
+/** First open after a friend's invite: the link we were launched with, else one the invite page copied. */
+async function startupJoin(): Promise<boolean> {
+  const link = process.argv.find((arg) => arg.startsWith("ghostvpn://"));
+  if (link) {
+    await joinLink(link);
+    return true;
+  }
+  if (persisted.profile) return false;
+  try {
+    const text = clipboard.readText();
+    if (text && looksLikeInvite(text)) {
+      const result = await joinLink(text);
+      return result.ok;
+    }
+  } catch {
+    // No clipboard access: the Join box on Home still works.
+  }
+  return false;
 }
 
 async function maybeAutoConnect(): Promise<void> {
@@ -1126,6 +1163,24 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
     if (!me && persisted.profile) await refreshMe();
     return adminRequest("/v1/admin/peers", "GET");
   }
+  if (name === "inviteCreate") {
+    const label = String(payload.label || "friend").slice(0, 20);
+    return adminRequest("/v1/admin/invites", "POST", { label, maxUses: 1, expiresInDays: 7 });
+  }
+  if (name === "inviteList") return adminRequest("/v1/admin/invites", "GET");
+  if (name === "inviteRevoke") {
+    const prefix = String(payload.prefix || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 4);
+    if (prefix.length !== 4) throw new InviteError("That invite can't be revoked.");
+    return adminRequest(`/v1/admin/invites/${prefix}`, "DELETE");
+  }
+  if (name === "joinInvite") return joinLink(String(payload.text || ""));
+  if (name === "clipboardText") {
+    try {
+      return clipboard.readText();
+    } catch {
+      return "";
+    }
+  }
   if (name === "kick" || name === "block") {
     const id = String(payload.id || "").replace(/[^A-Za-z0-9_-]/g, "");
     return adminRequest(`/v1/admin/peers/${id}/${name}`, "POST", {});
@@ -1248,7 +1303,7 @@ async function localCommand(name: string, payload: Record<string, unknown>): Pro
   }
   if (name === "open") {
     const url = String(payload.url || "");
-    if (url === "https://ghostflix.uk" || url === "https://ghostgames.app/ghostgames/") await shell.openExternal(url);
+    if (GHOST_APP_URLS.includes(url)) await shell.openExternal(url);
     return snapshot();
   }
   if (name === "invited") {

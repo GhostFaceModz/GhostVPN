@@ -18,6 +18,17 @@ export type WgSummary = {
 
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
+/** The one-tap https invite (https://host/i/CODE). Returns the code, or null. */
+export function parseWebInvite(text: string): string | null {
+  const match = text.match(/https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/i\/([A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})/i);
+  const code = match?.[1]?.toUpperCase() ?? "";
+  return CODE_RE.test(code) ? code : null;
+}
+
+export function looksLikeInvite(text: string): boolean {
+  return parseInvite(text) !== null || parseWebInvite(text) !== null;
+}
+
 export function parseInvite(text: string): InviteLink | null {
   const match = text.match(/ghostvpn:\/\/import\?[^\s]+/i);
   if (!match) return null;

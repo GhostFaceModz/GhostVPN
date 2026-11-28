@@ -12,9 +12,17 @@ android {
         applicationId = "family.ghost.vpn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.7.0"
+        versionCode = 11
+        versionName = "1.7.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Host that serves one-tap invite pages (from the never-committed ghostvpn.config.json).
+        val inviteHost = try {
+            @Suppress("UNCHECKED_CAST")
+            (groovy.json.JsonSlurper().parse(rootProject.file("../../ghostvpn.config.json")) as Map<String, Any?>)["inviteHost"] as? String
+        } catch (_: Exception) {
+            null
+        }
+        manifestPlaceholders["inviteHost"] = inviteHost?.takeIf { it.isNotBlank() } ?: "invite.example.invalid"
     }
 
     buildTypes {

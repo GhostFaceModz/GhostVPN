@@ -355,3 +355,88 @@ p.ok, .ok { color: var(--mint); }
 .field-label { display: block; margin: 12px 0 6px; color: var(--mute); font-size: 12.5px; letter-spacing: 0.04em; text-transform: uppercase; }
 .row-actions { display: flex; gap: 8px; margin-top: 10px; }
 .faint { color: var(--mute); font-size: 12px; }
+
+/* ---- 1.7.1 premium polish ------------------------------------------------ */
+
+/* Glass with depth: a diagonal sheen, a lit top-left rim, an inner top highlight and a soft tinted shadow. */
+.glass {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 42%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03) 55%, rgba(255, 255, 255, 0.06));
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  backdrop-filter: blur(22px) saturate(140%);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.20),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 0 28px rgba(var(--a), 0.04),
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 18px 44px rgba(3, 4, 12, 0.42),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+/* Press feedback: squeeze on a spring, bounce back, glow from the pointer. */
+button { position: relative; -webkit-tap-highlight-color: transparent; transition: transform 0.5s cubic-bezier(0.34, 1.9, 0.5, 1), box-shadow 0.25s ease, border-color 0.2s ease, background-color 0.2s ease, opacity 0.2s ease; }
+button:not(:disabled):hover { transform: translateY(-1px); }
+button:not(:disabled):active { transform: scale(0.955); transition-duration: 0.08s; }
+.dock-btn:not(:disabled):hover, .dock-btn:not(:disabled):active { transform: none; }
+.dock-btn:active .dock-icon { transform: scale(0.82); transition-duration: 0.08s; }
+button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at var(--rx, 50%) var(--ry, 50%), rgba(var(--a), 0.42), rgba(var(--a), 0) 62%);
+}
+button.rippling::after { animation: ripple 0.62s cubic-bezier(0.2, 0.7, 0.2, 1); }
+@keyframes ripple { 0% { opacity: 0.95; transform: scale(0.55); } 100% { opacity: 0; transform: scale(1.5); } }
+.primary.rippling::after { background: radial-gradient(circle at var(--rx, 50%) var(--ry, 50%), rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 62%); }
+.orb-btn::after, .orb::after { display: none; }
+.primary:not(:disabled):hover { box-shadow: 0 0 30px rgba(var(--a), 0.55); }
+@media (prefers-reduced-motion: reduce) {
+  button, button:active { transition: none; transform: none; }
+  button.rippling::after { animation: none; }
+}
+
+/* Smoother page entrance, and cards that rise in a beat after the page. */
+.screen-in > .page > *, .screen-in .home > section > * { animation: rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.screen-in .page > *:nth-child(2) { animation-delay: 0.04s; }
+.screen-in .page > *:nth-child(3) { animation-delay: 0.08s; }
+.screen-in .page > *:nth-child(4) { animation-delay: 0.12s; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.pop-in { animation: popIn 0.5s cubic-bezier(0.34, 1.5, 0.5, 1) both; }
+@keyframes popIn { from { opacity: 0; transform: translateY(12px) scale(0.96); } to { opacity: 1; transform: none; } }
+
+/* Connect button: its fill and label change smoothly between Connect and Disconnect. */
+.link-button { transition: transform 0.5s cubic-bezier(0.34, 1.9, 0.5, 1), background 0.45s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.4s ease; }
+
+/* Dock: glow under the sliding pill. */
+.dock-pill { box-shadow: 0 0 26px rgba(var(--a), 0.5), 0 6px 18px rgba(var(--b), 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+
+/* Linked apps with their real logos. */
+.ghost-apps { grid-template-columns: 1fr 1fr; }
+.app-logo { width: 40px; height: 40px; border-radius: 12px; flex: none; object-fit: cover; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+
+/* Invite tab */
+.invite-admin { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
+.invite-new, .invite-made, .join-card { padding: 18px 20px; }
+.invite-new h3 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.invite-form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.text-input { width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); font-size: 15px; outline: none; transition: border-color 0.2s, box-shadow 0.2s; }
+.text-input:focus { border-color: rgba(var(--a), 0.7); box-shadow: 0 0 0 3px rgba(var(--a), 0.15); }
+.invite-error { color: #ffc46b; font-size: 14px; margin: 8px 0 0; }
+.invite-made-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.invite-made-body { display: grid; grid-template-columns: 170px 1fr; gap: 18px; align-items: center; }
+.invite-qr { width: 170px; height: 170px; border-radius: 14px; background: #fff; display: block; }
+.invite-made-side { display: flex; flex-direction: column; gap: 12px; }
+.good-text { color: var(--mint); font-size: 13px; }
+.section-label { margin: 0 0 6px 4px; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--mute); font-weight: 600; }
+.invite-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 10px 16px; margin-bottom: 8px; }
+.invite-row span { display: flex; flex-direction: column; }
+.invite-row small { color: var(--mute); font-size: 12.5px; }
+.invite-foot { align-items: center; }
+.join-card { margin-top: 12px; }
+.join-card strong { font-size: 16px; font-weight: 600; }
+.join-card .muted { margin: 4px 0 0; font-size: 13.5px; }
+.orb:not(:disabled):hover { transform: none; }
+.orb:not(:disabled):active { transform: scale(0.93); }
