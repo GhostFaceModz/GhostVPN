@@ -104,10 +104,9 @@ install_packages() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
   apt-get install -y ca-certificates curl openssl python3 python3-bcrypt \
-    iptables ip6tables ufw unattended-upgrades gnupg
-  echo 'iptables-persistent iptables-persistent/autosave_v4 boolean true' | debconf-set-selections
-  echo 'iptables-persistent iptables-persistent/autosave_v6 boolean true' | debconf-set-selections
-  apt-get install -y iptables-persistent
+    iptables ufw unattended-upgrades gnupg
+  # iptables-persistent conflicts with ufw on Ubuntu (installing it removes ufw).
+  # ufw keeps the INPUT rules across reboots; Docker rebuilds its own chains.
 }
 
 docker_codename() {

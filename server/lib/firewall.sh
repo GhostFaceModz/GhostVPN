@@ -112,6 +112,8 @@ if [[ "$PRINT_ONLY" -eq 1 ]]; then
   echo "netfilter-persistent save"
 elif command -v netfilter-persistent >/dev/null 2>&1; then
   netfilter-persistent save
+elif [[ "$SKIP_UFW" -eq 0 ]] && command -v ufw >/dev/null 2>&1; then
+  : # ufw reloads the INPUT rules at boot; Docker rebuilds DOCKER-USER itself.
 else
   echo "ghostvpn: netfilter-persistent is not installed; iptables rules may reset on reboot" >&2
 fi

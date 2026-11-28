@@ -393,7 +393,8 @@ class WgEasyClient:
         self._open = opener or urllib.request.urlopen
 
     def create(self, name: str) -> str:
-        payload = self._request("POST", "/api/client", {"name": name})
+        # wg-easy 15 rejects a new client without expiresAt; null means it never expires.
+        payload = self._request("POST", "/api/client", {"name": name, "expiresAt": None})
         if isinstance(payload, dict):
             for key in ("clientId", "client_id", "id"):
                 if payload.get(key) is not None:
@@ -704,7 +705,8 @@ class App:
             return session
         try:
             session = self.wg.enroll(device, public_key)
-        except ApiError:
+        except Exception:
+            # Any failure must release the claim, or the device can never retry.
             self.store.drop_claim(public_key)
             raise
         self.store.finish_claim(public_key, str(session["clientId"]))
@@ -718,7 +720,9 @@ def install_device_public_key(db_path: Path, client_id: str, public_key: str) ->
     connection = sqlite3.connect(db_path, timeout=5)
     try:
         cursor = connection.execute(
-            "UPDATE clients_table SET public_key = ?, private_key = NULL WHERE id = ?",
+            # wg-easy 15 declares private_key NOT NULL. An empty string keeps the
+            # server from ever holding the device's private key.
+            "UPDATE clients_table SET public_key = ?, private_key = '' WHERE id = ?",
             (public_key, int(client_id)),
         )
         if cursor.rowcount != 1:
