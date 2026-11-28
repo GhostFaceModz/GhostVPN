@@ -48,6 +48,54 @@ class ProfileStore(context: Context) {
             prefs.edit().putBoolean("auto", value).apply()
         }
 
+    var publicWifi: Boolean
+        get() = prefs.getBoolean("wifi", true)
+        set(value) {
+            prefs.edit().putBoolean("wifi", value).apply()
+        }
+
+    var dataAlerts: Boolean
+        get() = prefs.getBoolean("alerts", true)
+        set(value) {
+            prefs.edit().putBoolean("alerts", value).apply()
+        }
+
+    var dataAlertGb: Int
+        get() = prefs.getInt("alertGb", 10)
+        set(value) {
+            prefs.edit().putInt("alertGb", value).apply()
+        }
+
+    var monthKey: String
+        get() = prefs.getString("monthKey", "") ?: ""
+        set(value) {
+            prefs.edit().putString("monthKey", value).apply()
+        }
+
+    var monthBytes: Long
+        get() = prefs.getLong("monthBytes", 0L)
+        set(value) {
+            prefs.edit().putLong("monthBytes", value).apply()
+        }
+
+    var alerted: Boolean
+        get() = prefs.getBoolean("alerted", false)
+        set(value) {
+            prefs.edit().putBoolean("alerted", value).apply()
+        }
+
+    var adminToken: String
+        get() = prefs.getString("adminToken", "") ?: ""
+        set(value) {
+            prefs.edit().putString("adminToken", value).apply()
+        }
+
+    var connectedAt: Long
+        get() = prefs.getLong("connectedAt", 0L)
+        set(value) {
+            prefs.edit().putLong("connectedAt", value).apply()
+        }
+
     fun trustedNetworks(): Set<String> = prefs.getStringSet("trusted", emptySet()) ?: emptySet()
 
     fun trust(name: String) {

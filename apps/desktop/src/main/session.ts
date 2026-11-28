@@ -1,3 +1,4 @@
+import net from "node:net";
 import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
@@ -75,17 +76,40 @@ export async function enrollDevice(deviceName: string, publicKey: string): Promi
   return payload as unknown as Session;
 }
 
-export async function timedDownload(urlPath: string): Promise<{ mbps: number; seconds: number }> {
+/** Ping (API round trip), 8 MB download and 3 MB upload against the London server. */
+export async function speedTest(): Promise<{ downMbps: number; upMbps: number; pingMs: number }> {
   if (!serverReady()) throw new InviteError("The server address is not in this build yet.");
-  const started = Date.now();
-  const result = await requestPinned(
-    { host: BAKED.host, port: BAKED.port, code: "unused", pin: BAKED.certPin },
-    os.hostname(),
-    { path: urlPath, method: "GET", raw: true, maxBytes: 9_000_000 },
-  );
-  const seconds = Math.max(0.05, (Date.now() - started) / 1000);
-  const megabits = ((result.bytes || 2_000_000) * 8) / 1_000_000;
-  return { mbps: megabits / seconds, seconds };
+  const target = { host: BAKED.host, port: BAKED.port, code: "unused", pin: BAKED.certPin };
+  await requestPinned(target, os.hostname(), { path: "/v1/health", method: "GET" });
+  const pingMs = Math.min(await tcpRtt(), await tcpRtt(), await tcpRtt());
+  const downStart = Date.now();
+  const down = await requestPinned(target, os.hostname(), { path: "/v1/speedtest?bytes=8000000", method: "GET", raw: true, maxBytes: 9_000_000 });
+  const downSeconds = Math.max(0.05, (Date.now() - downStart) / 1000);
+  const upload = Buffer.alloc(3_000_000);
+  const upStart = Date.now();
+  await requestPinned(target, os.hostname(), { path: "/v1/speedtest", method: "POST", upload });
+  const upSeconds = Math.max(0.05, (Date.now() - upStart) / 1000);
+  return {
+    downMbps: ((down.bytes || 0) * 8) / 1_000_000 / downSeconds,
+    upMbps: (upload.length * 8) / 1_000_000 / upSeconds,
+    pingMs,
+  };
+}
+
+/** One TCP connect to the API port: a single round trip, without the TLS handshake. */
+function tcpRtt(): Promise<number> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const socket = net.connect({ host: BAKED.host, port: BAKED.port, timeout: 5000 }, () => {
+      resolve(Date.now() - started);
+      socket.destroy();
+    });
+    socket.on("error", () => resolve(9999));
+    socket.on("timeout", () => {
+      socket.destroy();
+      resolve(9999);
+    });
+  });
 }
 
 export function publicIp(): Promise<string> {

@@ -23,11 +23,12 @@ export function certificatePin(der: Buffer): string {
  */
 type PinnedOptions = {
   path?: string;
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "DELETE";
   json?: unknown;
   token?: string;
   raw?: boolean;
   maxBytes?: number;
+  upload?: Buffer;
 };
 
 export function requestPinned(
@@ -37,7 +38,7 @@ export function requestPinned(
 ): Promise<{ config: string; serverName: string; bytes?: number; [key: string]: unknown }> {
   const method = options.method ?? "POST";
   const bodyObject = options.json ?? (method === "POST" ? { code: invite.code, deviceName } : undefined);
-  const body = bodyObject === undefined ? "" : JSON.stringify(bodyObject);
+  const body: string | Buffer = options.upload ?? (bodyObject === undefined ? "" : JSON.stringify(bodyObject));
   const redeem = options.path === undefined && !options.raw;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -58,7 +59,12 @@ export function requestPinned(
         path: options.path ?? "/v1/redeem",
         method,
         headers: {
-          ...(body ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } : {}),
+          ...(body.length
+            ? {
+                "Content-Type": options.upload ? "application/octet-stream" : "application/json",
+                "Content-Length": Buffer.byteLength(body),
+              }
+            : {}),
           Accept: options.raw ? "application/octet-stream" : "application/json",
           ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
         },
@@ -124,7 +130,7 @@ export function requestPinned(
     req.on("error", (error) => {
       fail(error instanceof InviteError ? error : new InviteError(error.message || "Couldn't reach the GhostVPN server."));
     });
-    if (body) req.write(body);
+    if (body.length) req.write(body);
     req.end();
   });
 }

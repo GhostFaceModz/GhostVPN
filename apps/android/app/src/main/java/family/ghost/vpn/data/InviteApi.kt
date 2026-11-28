@@ -35,7 +35,10 @@ fun redeemInvite(invite: InviteLink, deviceName: String): Pair<String, String> {
     }
 }
 
-private fun postPinned(host: String, port: Int, pin: String, path: String, payload: JSONObject): JSONObject {
+private fun postPinned(host: String, port: Int, pin: String, path: String, payload: JSONObject): JSONObject =
+    requestPinned(host, port, pin, "POST", path, payload, null)
+
+private fun pinnedClient(pin: String, timeoutSeconds: Long = 20): OkHttpClient {
     val trust = object : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
 
@@ -52,16 +55,31 @@ private fun postPinned(host: String, port: Int, pin: String, path: String, paylo
     }
     val context = SSLContext.getInstance("TLS")
     context.init(null, arrayOf<TrustManager>(trust), SecureRandom())
-    val client = OkHttpClient.Builder()
+    return OkHttpClient.Builder()
         .sslSocketFactory(context.socketFactory, trust)
         .hostnameVerifier { _, _ -> true }
-        .callTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .build()
-    val request = Request.Builder()
-        .url("https://$host:$port$path")
-        .post(payload.toString().toRequestBody("application/json".toMediaType()))
-        .build()
-    client.newCall(request).execute().use { response ->
+}
+
+/** Pinned JSON call to the GhostVPN API. [token] adds the admin bearer token. */
+fun requestPinned(
+    host: String,
+    port: Int,
+    pin: String,
+    method: String,
+    path: String,
+    payload: JSONObject?,
+    token: String?,
+): JSONObject {
+    val builder = Request.Builder().url("https://$host:$port$path")
+    if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")
+    when (method) {
+        "GET" -> builder.get()
+        "DELETE" -> builder.delete()
+        else -> builder.post((payload ?: JSONObject()).toString().toRequestBody("application/json".toMediaType()))
+    }
+    pinnedClient(pin).newCall(builder.build()).execute().use { response ->
         val raw = response.body?.string().orEmpty()
         val json = try {
             JSONObject(raw)
@@ -72,5 +90,45 @@ private fun postPinned(host: String, port: Int, pin: String, path: String, paylo
             throw InviteException(json.optString("message", "The server refused that request."))
         }
         return json
+    }
+}
+
+data class SpeedResult(val downMbps: Double, val upMbps: Double, val pingMs: Int)
+
+/** Real speed test against the GhostVPN API: download, upload and request round trip. */
+fun speedTest(host: String, port: Int, pin: String): SpeedResult {
+    val client = pinnedClient(pin, 60)
+    val base = "https://$host:$port"
+    // Warm the pinned TLS connection first so the ping is one round trip, not a handshake.
+    client.newCall(Request.Builder().url("$base/v1/health").build()).execute().use { it.body?.bytes() }
+    val ping = (1..3).minOf {
+        val pingStart = System.nanoTime()
+        client.newCall(Request.Builder().url("$base/v1/health").build()).execute().use { it.body?.bytes() }
+        ((System.nanoTime() - pingStart) / 1_000_000).toInt()
+    }
+    val downBytes = 8_000_000
+    val downStart = System.nanoTime()
+    val got = client.newCall(Request.Builder().url("$base/v1/speedtest?bytes=$downBytes").build()).execute().use { response ->
+        if (!response.isSuccessful) throw InviteException("The speed test was refused. Try again in a few minutes.")
+        response.body?.bytes()?.size ?: 0
+    }
+    val downSeconds = (System.nanoTime() - downStart) / 1e9
+    val upBytes = ByteArray(3_000_000)
+    val upStart = System.nanoTime()
+    client.newCall(
+        Request.Builder().url("$base/v1/speedtest").post(upBytes.toRequestBody("application/octet-stream".toMediaType())).build(),
+    ).execute().use { response ->
+        if (!response.isSuccessful) throw InviteException("The speed test was refused. Try again in a few minutes.")
+        response.body?.string()
+    }
+    val upSeconds = (System.nanoTime() - upStart) / 1e9
+    return SpeedResult(got * 8 / 1e6 / downSeconds, upBytes.size * 8 / 1e6 / upSeconds, ping)
+}
+
+/** Public IP as the internet sees this phone (normal TLS, not pinned). */
+fun publicIp(): String {
+    val client = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+    client.newCall(Request.Builder().url("https://api.ipify.org").build()).execute().use { response ->
+        return response.body?.string().orEmpty().trim()
     }
 }

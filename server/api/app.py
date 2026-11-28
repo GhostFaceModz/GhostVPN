@@ -15,6 +15,7 @@ wg-easy (v15) endpoints used, with HTTP Basic auth:
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 import hashlib
 import hmac
 import json
@@ -70,6 +71,9 @@ class Settings:
     bootstrap_group_code: str = ""
     listen: str = "0.0.0.0"
     listen_port: int = 8080
+    adguard_url: str = ""
+    adguard_username: str = ""
+    adguard_password: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -94,6 +98,9 @@ class Settings:
             bootstrap_group_code=os.environ.get("BOOTSTRAP_GROUP_CODE", "").strip().upper(),
             listen=os.environ.get("LISTEN", "0.0.0.0"),
             listen_port=int(os.environ.get("LISTEN_PORT", "8080")),
+            adguard_url=os.environ.get("ADGUARD_URL", "").strip().rstrip("/"),
+            adguard_username=os.environ.get("ADGUARD_USERNAME", "").strip(),
+            adguard_password=os.environ.get("ADGUARD_PASSWORD", "").strip(),
         )
 
 
@@ -509,6 +516,7 @@ class App:
         self.store = store
         self.wg = wg
         self.limiter = limiter or RateLimiter()
+        self._stats_cache: tuple[float, dict[str, Any]] | None = None
 
     def handle(self, method: str, path: str, headers: dict[str, str], body: bytes, client_ip: str) -> tuple[int, dict[str, Any]]:
         try:
@@ -530,6 +538,8 @@ class App:
                 "wireguardPort": self.settings.wg_port,
                 "apiPort": self.settings.public_api_port,
             }
+        if method == "GET" and route == "/v1/stats":
+            return self._stats()
         if route == "/v1/redeem" and method == "POST":
             self.limiter.check(client_ip)
             return self._redeem(self._json(body))
@@ -678,6 +688,61 @@ class App:
                 }
             )
         return rows
+
+    def _stats(self) -> dict[str, Any]:
+        """Counts only: devices online, and AdGuard's blocked and total queries.
+
+        No names, keys or addresses, so any enrolled app can show it.
+        """
+        now = time.time()
+        if self._stats_cache and now - self._stats_cache[0] < 20:
+            return self._stats_cache[1]
+        online = 0
+        devices = 0
+        rx = 0
+        tx = 0
+        try:
+            listing = self.wg.list_clients()
+        except Exception:
+            listing = []
+        for item in listing:
+            devices += 1
+            rx += int(item.get("transferRx") or 0)
+            tx += int(item.get("transferTx") or 0)
+            seen = item.get("latestHandshakeAt")
+            if seen:
+                try:
+                    stamp = datetime.fromisoformat(str(seen).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    stamp = 0
+                if now - stamp < 180:
+                    online += 1
+        result: dict[str, Any] = {
+            "ok": True,
+            "serverName": self.settings.server_name,
+            "online": online,
+            "devices": devices,
+            "transferBytes": rx + tx,
+            "blocked": None,
+            "queries": None,
+        }
+        if self.settings.adguard_url:
+            try:
+                token = base64.b64encode(
+                    f"{self.settings.adguard_username}:{self.settings.adguard_password}".encode("utf-8")
+                ).decode("ascii")
+                req = urllib.request.Request(
+                    f"{self.settings.adguard_url}/control/stats",
+                    headers={"Authorization": f"Basic {token}"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+                result["blocked"] = int(data.get("num_blocked_filtering") or 0)
+                result["queries"] = int(data.get("num_dns_queries") or 0)
+            except Exception:
+                pass
+        self._stats_cache = (now, result)
+        return result
 
     def _kick(self, client_id: str) -> dict[str, Any]:
         self.wg.delete(client_id)

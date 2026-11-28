@@ -1,6 +1,6 @@
 {
   "name": "ghostvpn-desktop",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "private": true,
   "description": "GhostVPN for Windows. A friendly front door for the official WireGuard tunnel.",
   "author": "GhostVPN",

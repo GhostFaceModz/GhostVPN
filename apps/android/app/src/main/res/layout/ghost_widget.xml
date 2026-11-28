@@ -3,32 +3,121 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#07080c"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:padding="12dp">
-    <ImageView
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:contentDescription="@string/app_name"
-        android:src="@drawable/widget_emblem" />
-    <LinearLayout
+    android:background="@drawable/widget_bg"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingStart="18dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="18dp"
+    android:paddingBottom="14dp">
+
+    <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
-        android:orientation="vertical">
+        android:fontFamily="sans-serif"
+        android:text="GhostVPN"
+        android:textColor="#8CF5D2"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:id="@+id/widget_emblem"
+        android:layout_width="104dp"
+        android:layout_height="104dp"
+        android:layout_marginTop="6dp"
+        android:contentDescription="@string/app_name"
+        android:scaleType="centerCrop"
+        android:src="@drawable/widget_emblem" />
+
+    <TextView
+        android:id="@+id/widget_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="sans-serif"
+        android:text="You're in"
+        android:textColor="#F4F2EE"
+        android:textSize="20sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_subtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif"
+        android:text="Connected automatically"
+        android:textColor="#9EA0B4"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_place"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif"
+            android:text="London"
+            android:textColor="#F4F2EE"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/widget_ping"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif"
+            android:text="18 ms"
+            android:textColor="#8CF5D2"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/widget_data"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:fontFamily="sans-serif"
+            android:text="1.4 GB"
+            android:textColor="#F4F2EE"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_chips"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="GhostVPN"
-            android:textColor="#9af7d9"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:background="@drawable/widget_chip"
+            android:fontFamily="sans-serif"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
+            android:text="IP Hidden"
+            android:textColor="#F4F2EE"
+            android:textSize="11sp" />
+
         <TextView
+            android:id="@+id/widget_chip_ghost"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Tap to connect"
-            android:textColor="#f4f7fb"
-            android:textSize="12sp" />
+            android:layout_marginStart="6dp"
+            android:background="@drawable/widget_chip"
+            android:fontFamily="sans-serif"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
+            android:text="Ghost Mode"
+            android:textColor="#F4F2EE"
+            android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

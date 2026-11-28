@@ -6,65 +6,85 @@
 
 A private WireGuard tunnel for you and a few friends. It is not a public VPN service. The server is a small Ubuntu VM you control. The Windows and Android apps are a friendly front door: one big connect button, and they drive the official WireGuard tunnel instead of inventing their own cryptography.
 
-The app connects automatically when you open it. Version 1.3 uses a new obsidian reaper emblem across the icon, tray, splash, and connect orb, with the orb crossfading between connected and standby states.
+The app connects automatically when you open it. Version 1.4 brings back the glass design: a reaper orb that ignites when you connect and powers down when you disconnect, real live speed and data, a leak check, ad and tracker counts from the London server, a speed test, invites by QR code, admin kick and block, and on Android a home-screen widget and a quick-settings tile.
 
 ![Home on Windows](docs/screenshots/desktop-home.png)
 
 ## Downloads
 
-Get **v1.3.2** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.3.2 links.
+Get **v1.4.0** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.4.0 links.
 
-- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.3.2.exe) · [v1.3.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.2/GhostVPN-Setup-1.3.2.exe)
-- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.3.2.apk) · [v1.3.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.2/GhostVPN-1.3.2.apk)
-- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.3.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.3.2/ghostvpn-server.tar.gz)
+- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.4.0.exe) · [v1.4.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.4.0/GhostVPN-Setup-1.4.0.exe)
+- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.4.0.apk) · [v1.4.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.4.0/GhostVPN-1.4.0.apk)
+- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.4.0](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.4.0/ghostvpn-server.tar.gz)
 
 ## Screenshots
 
-Home, with Ghost Mode, the live speed graph, leak check, and the speed test on the home screen.
+These are renders of the real app code (Electron renderer in headless Chrome; Android Compose screens through Robolectric and Roborazzi) filled with sample numbers.
+
+Connect and disconnect: the orb ignites with an ember pulse and a ring sweep, and powers down to standby.
+
+<p>
+  <img src="docs/screenshots/desktop-connect.gif" alt="Windows connect animation" width="420">
+  <img src="docs/screenshots/android-connect.gif" alt="Android connect animation" width="300">
+</p>
+
+Windows: home, standby, invite, admin and settings.
 
 ![Windows home](docs/screenshots/desktop-home.png)
-![Android home](docs/screenshots/phone-home.png)
-
-Gaming, with low-latency tuning and live regional pings.
-
-![Windows gaming](docs/screenshots/desktop-gaming.png)
-![Android gaming](docs/screenshots/phone-gaming.png)
-
-Invite, with a one-tap link and QR code the owner can revoke.
-
+![Windows standby](docs/screenshots/desktop-home-off.png)
 ![Windows invite](docs/screenshots/desktop-invite.png)
-![Android invite](docs/screenshots/phone-invite.png)
-
-Admin, for people on the tunnel — kick drops them now, block stops them coming back.
-
 ![Windows admin](docs/screenshots/desktop-admin.png)
-![Android admin](docs/screenshots/phone-admin.png)
-
-Also in this release: usage, settings, about, and the splash with the obsidian reaper emblem.
-
-![Windows usage](docs/screenshots/desktop-usage.png)
 ![Windows settings](docs/screenshots/desktop-settings.png)
-![Windows about](docs/screenshots/desktop-about.png)
-![Windows splash](docs/screenshots/desktop-splash.png)
-![Android usage](docs/screenshots/phone-usage.png)
-![Android settings](docs/screenshots/phone-settings.png)
-![Android about](docs/screenshots/phone-about.png)
-![Android splash](docs/screenshots/phone-splash.png)
+
+Android: a normal single-column phone layout on every screen size, foldables included.
+
+<p>
+  <img src="docs/screenshots/android-home-connected.png" alt="Android home" width="260">
+  <img src="docs/screenshots/android-home-standby.png" alt="Android standby" width="260">
+  <img src="docs/screenshots/android-stats.png" alt="Android usage" width="260">
+</p>
+<p>
+  <img src="docs/screenshots/android-invite.png" alt="Android invite" width="260">
+  <img src="docs/screenshots/android-settings.png" alt="Android settings" width="260">
+  <img src="docs/screenshots/android-admin.png" alt="Android admin" width="260">
+</p>
+<p>
+  <img src="docs/screenshots/android-widget.png" alt="Android home-screen widget" width="260">
+</p>
+
+## What works how
+
+| Feature | How it works |
+| --- | --- |
+| Auto-enrol and connect | The app enrols itself with the London server on first open and connects. WireGuard is built in on Android and bundled on Windows. |
+| Live speed, data, session | Real numbers from the tunnel's byte counters. |
+| Ads and trackers blocked | AdGuard's blocked count and DNS lookups from the server (`/v1/stats`). AdGuard does not split ads from trackers, so it is one number. |
+| Leak check | Checks that your public IP is the London server and that an ad domain resolves to the AdGuard block address. |
+| Speed test | Downloads 8 MB and uploads 3 MB to the London server through the tunnel. Limited to 8 runs per 10 minutes. |
+| Kill switch | Windows: firewall rules that only allow the tunnel. Android: turns on through Android's Always-on VPN and "Block connections without VPN" settings, which the app opens for you. |
+| Ghost Mode | Ad blocking plus kill switch plus leak check in one switch. |
+| Gaming mode | Smaller packets (MTU 1280) for steadier ping. |
+| Smart Wi-Fi | Windows: auto-connect except on Wi-Fi networks you mark as trusted. Android: "Public Wi-Fi" connects when the phone joins Wi-Fi while GhostVPN is running (Android does not let apps read Wi-Fi names without location access). |
+| Data alerts | Counted on each device per month, with a notification when you pass your limit. |
+| Invite friends | A QR code and link to the download page. Friends install the app and it joins by itself. |
+| Admin | Paste the admin token from the server's credentials file once. Then see devices, kick (they can rejoin) or block (they cannot). |
+| Widget and tile (Android) | The widget shows status, ping and data and toggles the tunnel. The quick-settings tile toggles the tunnel directly. |
 
 ## Install
 
 ### Windows
 
 1. Nothing else to install. The installer includes WireGuard's own signed tunnel files, so you do not need the WireGuard app.
-2. Download `GhostVPN-Setup-1.3.2.exe` and open it.
+2. Download `GhostVPN-Setup-1.4.0.exe` and open it.
 3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
 4. Windows asks for administrator permission once, at install, and each time GhostVPN opens (it needs it to start the tunnel). The app enrols itself and connects when it opens. No invite, no QR code.
 
 ### Android
 
-1. Download `GhostVPN-1.3.2.apk` in Chrome.
+1. Download `GhostVPN-1.4.0.apk` in Chrome.
 2. If Android asks, allow installs from the browser.
-3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: 1.3.2 is signed with GhostVPN's own release key instead of a debug key, and later updates install over it.
+3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: 1.4.0 is signed with GhostVPN's own release key instead of a debug key, and later updates install over it.
 4. Open GhostVPN. It enrols itself and connects. Android asks for VPN permission once: tap OK. No invite, no QR code, no WireGuard app.
 
 ### Server
@@ -184,7 +204,7 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Download [GhostVPN-Setup-1.3.2.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.3.2.exe) from the release. Nothing else needs installing.
+Download [GhostVPN-Setup-1.4.0.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.4.0.exe) from the release. Nothing else needs installing.
 
 Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
@@ -213,7 +233,7 @@ npm run pack:win
 
 ## 6. Android app
 
-Download [GhostVPN-1.3.2.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.3.2.apk), copy it to the phone and open it. Allow install from this source if Android asks.
+Download [GhostVPN-1.4.0.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.4.0.apk), copy it to the phone and open it. Allow install from this source if Android asks.
 
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 

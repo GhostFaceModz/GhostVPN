@@ -329,6 +329,10 @@ def render(args: argparse.Namespace) -> dict[str, str]:
         "BOOTSTRAP_GROUP_CODE": group_code,
         "LISTEN": "0.0.0.0",
         "LISTEN_PORT": "8080",
+        # AdGuard shares wg-easy's network namespace; the API reads its counters.
+        "ADGUARD_URL": f"http://wg-easy:{args.adguard_port}",
+        "ADGUARD_USERNAME": args.ui_user,
+        "ADGUARD_PASSWORD": adguard_password,
     }
     write_env(secrets_dir / "api.env", api_env)
 

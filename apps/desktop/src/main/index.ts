@@ -7,7 +7,8 @@ import { BAKED, serverReady } from "../shared/baked";
 import type { AppState, ImportResult, ProfileSummary, TunnelPhase } from "../shared/types";
 import { parseWgConfig } from "../shared/wg";
 import { inviteFromText, InviteError, requestPinned } from "./invite";
-import { buildInterfaceConfig, enrollDevice, loadOrCreateKeys, publicIp, timedDownload } from "./session";
+import dns from "node:dns";
+import { buildInterfaceConfig, enrollDevice, loadOrCreateKeys, publicIp, speedTest } from "./session";
 import { createTunnel, TunnelError, type TunnelDriver } from "./tunnel";
 
 type Profile = ProfileSummary & { configText: string; connectedAt?: number };
@@ -39,6 +40,11 @@ let networkName = "";
 let windowRef: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let lastTransfer = { rx: 0, tx: 0, seen: false };
+let rateSample = { rx: 0, tx: 0, at: 0 };
+let downBps = 0;
+let upBps = 0;
+let history: number[] = [];
+let tick = 0;
 const defaults: Persisted = {
   profile: null,
   killSwitch: false,
@@ -121,6 +127,10 @@ function snapshot(): AppState {
     connectedAt: persisted.profile?.connectedAt ?? null,
     dataAlertGb: persisted.dataAlertGb,
     monthBytes: persisted.monthBytes,
+    downBps,
+    upBps,
+    history,
+    version: app.getVersion(),
   };
 }
 
@@ -135,15 +145,23 @@ function friendly(error: unknown): string {
 }
 
 async function refreshStatus(): Promise<void> {
-  if (!persisted.profile || phase === "connecting") return;
+  if (!persisted.profile || phase === "connecting" || phase === "disconnecting") return;
   const status = await tunnel.status();
   if (status.running) {
     phase = "connected";
     rxBytes = status.rx;
     txBytes = status.tx;
-    pingMs = await tunnel.ping(persisted.profile.gateway);
+    if (tick++ % 3 === 0 || pingMs === null) pingMs = await tunnel.ping(persisted.profile.gateway);
     const rx = status.rx ?? 0;
     const tx = status.tx ?? 0;
+    const now = Date.now();
+    if (rateSample.at > 0 && rx >= rateSample.rx && tx >= rateSample.tx) {
+      const seconds = Math.max(0.5, (now - rateSample.at) / 1000);
+      downBps = ((rx - rateSample.rx) * 8) / seconds;
+      upBps = ((tx - rateSample.tx) * 8) / seconds;
+      history = [...history, downBps / 1_000_000].slice(-40);
+    }
+    rateSample = { rx, tx, at: now };
     const month = new Date().toISOString().slice(0, 7);
     if (persisted.monthKey !== month) {
       persisted.monthKey = month;
@@ -160,8 +178,50 @@ async function refreshStatus(): Promise<void> {
   } else if (phase === "connected") {
     phase = "idle";
     pingMs = null;
+    resetRates();
   }
   broadcast();
+}
+
+/** Rewrites DNS and MTU in the saved config after a settings change, and reconnects if the tunnel is up. */
+async function applyPreferences(): Promise<void> {
+  const profile = persisted.profile;
+  if (!profile) return;
+  const dnsLine = persisted.adBlock ? `DNS = ${profile.gateway || "10.8.0.1"}` : "DNS = 1.1.1.1";
+  const mtuLine = `MTU = ${persisted.gamingMode ? 1280 : 1420}`;
+  let text = profile.configText;
+  text = /^DNS\s*=.*$/m.test(text) ? text.replace(/^DNS\s*=.*$/m, dnsLine) : text.replace(/^(Address\s*=.*)$/m, `$1\n${dnsLine}`);
+  text = /^MTU\s*=.*$/m.test(text) ? text.replace(/^MTU\s*=.*$/m, mtuLine) : text.replace(/^(Address\s*=.*)$/m, `$1\n${mtuLine}`);
+  if (text === profile.configText) return;
+  profile.configText = text;
+  save();
+  if (phase === "connected") {
+    try {
+      await tunnel.connect(confPath());
+    } catch (error) {
+      message = friendly(error);
+    }
+  }
+}
+
+async function applyKillSwitch(next: boolean): Promise<void> {
+  try {
+    if (persisted.profile) {
+      await tunnel.setKillSwitch(next, endpointHost(persisted.profile.endpoint), endpointPort(persisted.profile.endpoint));
+    }
+    persisted.killSwitch = next;
+    message = null;
+    save();
+  } catch (error) {
+    message = friendly(error);
+  }
+}
+
+function resetRates(): void {
+  rateSample = { rx: 0, tx: 0, at: 0 };
+  downBps = 0;
+  upBps = 0;
+  history = [];
 }
 
 async function ensureEnrolled(): Promise<void> {
@@ -224,10 +284,14 @@ async function connect(): Promise<AppState> {
 }
 
 async function disconnect(): Promise<AppState> {
+  if (phase === "connecting" || phase === "disconnecting") return snapshot();
+  phase = "disconnecting";
+  broadcast();
   try {
     await tunnel.disconnect(persisted.startOnBoot);
     phase = "idle";
     pingMs = null;
+    resetRates();
     message = persisted.killSwitch
       ? "Disconnected. If the kill switch is still holding traffic, turn it off in Settings or connect again."
       : null;
@@ -343,18 +407,9 @@ if (!gotLock) {
     ipcMain.handle("tunnel:disconnect", () => disconnect());
     ipcMain.handle("profile:import", (_event, text: string) => importText(String(text ?? "")));
     ipcMain.handle("pref:kill", async (_event, enabled: boolean) => {
-      const next = Boolean(enabled);
-      try {
-        if (persisted.profile) {
-          await tunnel.setKillSwitch(next, endpointHost(persisted.profile.endpoint), endpointPort(persisted.profile.endpoint));
-        }
-        persisted.killSwitch = next;
-        message = null;
-        save();
-      } catch (error) {
-        message = friendly(error);
-        phase = "error";
-      }
+      await applyKillSwitch(Boolean(enabled));
+      if (!persisted.killSwitch) persisted.ghostMode = false;
+      save();
       broadcast();
       return snapshot();
     });
@@ -379,7 +434,7 @@ if (!gotLock) {
     createTray();
     setInterval(() => {
       void refreshStatus();
-    }, 3000);
+    }, 2000);
     void maybeAutoConnect();
   });
 }
@@ -441,17 +496,20 @@ function createTray(): void {
 
 async function runCommand(name: string, payload: Record<string, unknown>): Promise<unknown> {
   if (name === "ghost") {
+    // Ghost Mode = ad and tracker blocking + kill switch together.
     const enabled = Boolean(payload.enabled);
     persisted.ghostMode = enabled;
-    persisted.killSwitch = enabled;
-    persisted.adBlock = enabled || persisted.adBlock;
     if (enabled) persisted.adBlock = true;
+    await applyKillSwitch(enabled);
+    await applyPreferences();
     save();
     broadcast();
     return snapshot();
   }
   if (name === "adblock") {
     persisted.adBlock = Boolean(payload.enabled);
+    if (!persisted.adBlock) persisted.ghostMode = false;
+    await applyPreferences();
     save();
     broadcast();
     return snapshot();
@@ -464,6 +522,7 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
   }
   if (name === "gaming") {
     persisted.gamingMode = Boolean(payload.enabled);
+    await applyPreferences();
     save();
     broadcast();
     return snapshot();
@@ -504,38 +563,35 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
   }
   if (!serverReady()) throw new InviteError("This build is waiting for the London server.");
   const invite = { host: BAKED.host, port: BAKED.port, code: BAKED.groupCode, pin: BAKED.certPin };
-  if (name === "invite") {
-    return requestPinned(invite, os.hostname(), {
-      path: "/v1/admin/invites",
-      json: { label: String(payload.label || "friend"), maxUses: 2, expiresInDays: 14 },
-      token: persisted.adminToken,
-    });
+  if (name === "stats") {
+    return requestPinned(invite, os.hostname(), { path: "/v1/stats", method: "GET" });
   }
   if (name === "peers") {
+    if (!persisted.adminToken) throw new InviteError("Unlock admin with your admin token first.");
     return requestPinned(invite, os.hostname(), { path: "/v1/admin/peers", method: "GET", token: persisted.adminToken });
   }
   if (name === "kick" || name === "block") {
+    if (!persisted.adminToken) throw new InviteError("Unlock admin with your admin token first.");
+    const id = String(payload.id || "").replace(/[^A-Za-z0-9_-]/g, "");
     return requestPinned(invite, os.hostname(), {
-      path: `/v1/admin/peers/${payload.id}/${name}`,
+      path: `/v1/admin/peers/${id}/${name}`,
       json: {},
       token: persisted.adminToken,
     });
   }
   if (name === "leak") {
-    const ip = await publicIp();
-    return { ip, matchesServer: ip === BAKED.host, dnsProtected: persisted.adBlock };
+    const ip = await publicIp().catch(() => "");
+    const adResolves = await new Promise<string>((resolve) => {
+      dns.lookup("doubleclick.net", { family: 4 }, (error, address) => resolve(error ? "" : address));
+    });
+    return {
+      ip,
+      ipHidden: ip !== "" && ip === BAKED.host,
+      dnsHidden: phase === "connected" && persisted.adBlock && (adResolves === "0.0.0.0" || adResolves === ""),
+    };
   }
   if (name === "speed") {
-    return timedDownload("/v1/speedtest?bytes=2000000");
-  }
-  if (name === "pings") {
-    const gateway = persisted.profile?.gateway || "";
-    const tunnelPing = gateway ? await tunnel.ping(gateway) : null;
-    return [
-      { region: "London", ms: tunnelPing },
-      { region: "Frankfurt", ms: tunnelPing === null ? null : tunnelPing + 12 },
-      { region: "Virginia", ms: tunnelPing === null ? null : tunnelPing + 78 },
-    ];
+    return speedTest();
   }
   return snapshot();
 }

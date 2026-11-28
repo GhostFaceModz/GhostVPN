@@ -1,447 +1,559 @@
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import QRCode from "qrcode";
 import appIconUrl from "../../../../assets/brand/app-icon-1024.png";
 import connectedUrl from "../../../../assets/brand/ghost-connected.png";
 import disconnectedUrl from "../../../../assets/brand/ghost-disconnected.png";
-import masterUrl from "../../../../assets/brand/ghost-master.png";
-import splashUrl from "../../../../assets/brand/splash.png";
-import type { AppState } from "../shared/types";
-import { formatBytes, formatPing } from "../shared/wg";
+import type { AppState, PeerRow, ServerStats } from "../shared/types";
+import { formatBytes } from "../shared/wg";
+import { Orb } from "./Orb";
+import { previewFor, previewPeers, previewStats } from "./preview";
 
-type Screen = "home" | "usage" | "gaming" | "settings" | "about" | "admin" | "invite";
+type Screen = "home" | "invite" | "admin" | "settings";
 
-const previewState: AppState = {
-  phase: "connected",
-  profile: { id: "ghostvpn", name: "London", endpoint: "vpn.example:51820", gateway: "10.8.0.1", fullTunnel: true },
-  pingMs: 18,
-  rxBytes: 1_280_000_000,
-  txBytes: 186_000_000,
-  killSwitch: true,
-  startOnBoot: true,
-  message: null,
-  wireguardInstalled: true,
-  mock: true,
-  connectOnLaunch: true,
-  adBlock: true,
-  ghostMode: true,
-  gamingMode: true,
-  accent: "mint",
-  trustedNetworks: ["Home"],
-  adminUnlocked: true,
-  networkName: "Cafe Wi-Fi",
-  serverName: "London",
-  location: "London, United Kingdom",
-  countryCode: "GB",
-  serverReady: false,
-  connectedAt: Date.now() - 1000 * 60 * 42,
-  dataAlertGb: 50,
-  monthBytes: 4_200_000_000,
-};
+export const DOWNLOAD_LINK = "https://github.com/GhostFaceModz/GhostVPN/releases/latest";
 
-const samplePeers = [
-  { clientId: "1", name: "Sam's phone", transferRx: 840_000_000, transferTx: 120_000_000, lastHandshake: "2 min ago" },
-  { clientId: "2", name: "Kitchen laptop", transferRx: 2_400_000_000, transferTx: 310_000_000, lastHandshake: "Just now" },
-  { clientId: "3", name: "Old tablet", blocked: true, transferRx: 40_000_000, lastHandshake: "3 days ago" },
-];
+type Leak = { ipHidden: boolean; dnsHidden: boolean; ip?: string } | null;
+type Speed = { downMbps: number; upMbps: number; pingMs: number } | null;
 
 export function App(): ReactElement {
   const params = new URLSearchParams(window.location.search);
-  const shot = params.get("preview");
-  const [state, setState] = useState<AppState>(shot ? previewState : emptyState());
-  const [screen, setScreen] = useState<Screen>(shot && shot !== "splash" ? (shot as Screen) : "home");
-  const [samples, setSamples] = useState<number[]>([6, 9, 8, 12, 10, 15, 13, 18, 14, 17, 16, 19]);
-  const [invite, setInvite] = useState(shot === "invite" ? "ghostvpn://import?host=203.0.113.10&port=8443&code=FRIEND-INVITE" : "");
-  const [qr, setQr] = useState("");
-  const [peers, setPeers] = useState(samplePeers);
-  const [leak, setLeak] = useState(shot ? "DNS matches the tunnel" : "");
-  const [speed, setSpeed] = useState(shot === "usage" ? "186.4 Mb/s down · 42.1 Mb/s up" : "");
-  const [testing, setTesting] = useState(false);
-  const [pings, setPings] = useState<Array<{ region: string; ms: number | null }>>([
-    { region: "London", ms: 18 },
-    { region: "Frankfurt", ms: 30 },
-    { region: "Virginia", ms: 96 },
-  ]);
-  const [token, setToken] = useState("");
-  const [splash, setSplash] = useState(shot === "splash" || !shot);
+  const preview = params.get("preview");
+  const live = !preview && Boolean(window.ghost);
+  const [state, setState] = useState<AppState>(() => previewFor(preview));
+  const [screen, setScreen] = useState<Screen>(() => screenFor(preview));
+  const [stats, setStats] = useState<ServerStats | null>(preview ? previewStats : null);
+  const [peers, setPeers] = useState<PeerRow[]>(preview ? previewPeers : []);
+  const [adminError, setAdminError] = useState("");
+  const [leak, setLeak] = useState<Leak>(preview ? { ipHidden: true, dnsHidden: true } : null);
+  const [speed, setSpeed] = useState<Speed>(preview ? { downMbps: 84.2, upMbps: 21.6, pingMs: 18 } : null);
+  const [busy, setBusy] = useState("");
+  const [toast, setToast] = useState("");
+  const [, setNow] = useState(Date.now());
+
+  // Scripted connect / disconnect for the animation recordings.
+  useEffect(() => {
+    const anim = params.get("anim");
+    if (!anim) return;
+    const base = previewFor("home");
+    const off: AppState = { ...base, phase: "idle", connectedAt: null, downBps: 0, upBps: 0, history: [], pingMs: null };
+    const steps: Array<[number, AppState]> =
+      anim === "connect"
+        ? [[0, off], [300, { ...off, phase: "connecting" }], [1400, base]]
+        : [[0, base], [300, { ...base, phase: "disconnecting" }], [700, off]];
+    // The recorder drives the steps itself so every frame lands on an exact time.
+    const scripted = window as unknown as { __steps?: number[]; __step?: (index: number) => void };
+    scripted.__steps = steps.map(([at]) => at);
+    scripted.__step = (index: number) => setState(steps[index][1]);
+    setState(steps[0][1]);
+  }, []);
 
   useEffect(() => {
-    document.body.dataset.accent = state.accent;
-  }, [state.accent]);
-
-  useEffect(() => {
-    if (shot === "splash" || shot) {
-      if (shot !== "splash") setSplash(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setSplash(false), 1100);
-    return () => window.clearTimeout(timer);
-  }, [shot]);
-
-  useEffect(() => {
-    if (!invite) return;
-    void QRCode.toDataURL(invite, { margin: 1, width: 420, color: { dark: "#f4f7fb", light: "#00000000" } }).then(setQr);
-  }, [invite]);
-
-  useEffect(() => {
-    if (shot || !window.ghost) return;
+    if (!live) return;
     void window.ghost.getState().then(setState);
     return window.ghost.onState(setState);
-  }, [shot]);
+  }, [live]);
 
   useEffect(() => {
-    if (shot || !window.ghost || splash) return;
-    if (state.connectOnLaunch && state.phase === "idle" && !state.message) void window.ghost.connect().then(setState);
-  }, [shot, splash, state.connectOnLaunch, state.phase, state.message]);
-
-  useEffect(() => {
-    if (state.phase !== "connected") return;
-    const timer = window.setInterval(() => {
-      setSamples((current) => [...current.slice(-31), 8 + Math.round(Math.random() * 14)]);
-    }, 900);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [state.phase]);
+  }, []);
 
-  const elapsed = useMemo(() => {
-    if (!state.connectedAt || state.phase !== "connected") return "00:00:00";
-    const seconds = Math.max(0, Math.floor((Date.now() - state.connectedAt) / 1000));
-    const h = String(Math.floor(seconds / 3600)).padStart(2, "0");
-    const m = String(Math.floor((seconds % 3600) / 60)).padStart(2, "0");
-    const s = String(seconds % 60).padStart(2, "0");
-    return `${h}:${m}:${s}`;
-  }, [state.connectedAt, state.phase, samples]);
+  // Server stats (devices online, ads blocked) every 20 seconds.
+  useEffect(() => {
+    if (!live || !state.serverReady) return;
+    const load = (): void => {
+      void window.ghost.command("stats").then((value) => setStats(value as ServerStats)).catch(() => undefined);
+    };
+    load();
+    const timer = window.setInterval(load, 20000);
+    return () => window.clearInterval(timer);
+  }, [live, state.serverReady]);
 
-  async function command(name: string, payload?: Record<string, unknown>): Promise<unknown> {
-    if (!window.ghost) return null;
+  useEffect(() => {
+    if (live && state.phase === "connected" && !leak) void runLeak();
+    if (state.phase !== "connected" && live) setLeak(null);
+  }, [live, state.phase]);
+
+  useEffect(() => {
+    if (live && screen === "admin" && state.adminUnlocked) void loadPeers();
+  }, [live, screen, state.adminUnlocked]);
+
+  function flash(text: string): void {
+    setToast(text);
+    window.setTimeout(() => setToast(""), 2200);
+  }
+
+  async function command<T>(name: string, payload?: Record<string, unknown>): Promise<T | null> {
+    if (!live) return null;
     const result = await window.ghost.command(name, payload);
     if (result && typeof result === "object" && "phase" in result) setState(result as AppState);
-    return result;
+    return result as T;
   }
 
   async function toggle(): Promise<void> {
-    if (!window.ghost) return;
+    if (!live) return;
+    if (state.phase === "connecting" || state.phase === "disconnecting") return;
     setState(await (state.phase === "connected" ? window.ghost.disconnect() : window.ghost.connect()));
   }
 
-  async function runSpeed(): Promise<void> {
-    setScreen("usage");
-    setTesting(true);
-    setSpeed("");
-    if (!window.ghost) {
-      window.setTimeout(() => {
-        setSpeed("186.4 Mb/s down · 42.1 Mb/s up");
-        setTesting(false);
-      }, 900);
-      return;
+  async function runLeak(): Promise<void> {
+    setBusy("leak");
+    try {
+      setLeak(await command<Leak>("leak"));
+    } catch {
+      setLeak({ ipHidden: false, dnsHidden: false });
     }
-    const value = (await command("speed")) as { mbps?: number } | null;
-    setSpeed(value?.mbps ? `${value.mbps.toFixed(1)} Mb/s down` : "Couldn't reach the server.");
-    setTesting(false);
+    setBusy("");
   }
 
-  const connected = state.phase === "connected";
-  const down = samples[samples.length - 1] || 0;
-  const flag = state.countryCode === "GB" ? "🇬🇧" : "🏳️";
+  async function runSpeed(): Promise<void> {
+    if (!live) return;
+    setBusy("speed");
+    try {
+      setSpeed(await command<Speed>("speed"));
+    } catch (error) {
+      flash(error instanceof Error ? cleanError(error.message) : "The speed test didn't finish.");
+    }
+    setBusy("");
+  }
+
+  async function loadPeers(): Promise<void> {
+    setAdminError("");
+    try {
+      const value = await command<{ peers: PeerRow[] }>("peers");
+      setPeers(value?.peers ?? []);
+    } catch (error) {
+      setAdminError(error instanceof Error ? cleanError(error.message) : "Couldn't load your network.");
+    }
+  }
+
+  async function kick(id: string, block: boolean): Promise<void> {
+    try {
+      await command(block ? "block" : "kick", { id });
+      flash(block ? "Blocked. That device can't come back." : "Kicked. They can rejoin with the app.");
+    } catch (error) {
+      setAdminError(error instanceof Error ? cleanError(error.message) : "That didn't work.");
+    }
+    await loadPeers();
+  }
+
+  async function copyLink(): Promise<void> {
+    await navigator.clipboard.writeText(DOWNLOAD_LINK).catch(() => undefined);
+    flash("Download link copied");
+  }
+
+  const props: ScreenProps = { state, stats, leak, speed, busy, toggle, runLeak, runSpeed, command, copyLink, setScreen };
 
   return (
-    <div className="premium">
-      {splash ? (
-        <div className="splash">
-          <img src={splashUrl} alt="GhostVPN" />
+    <div className="gv">
+      <div className="aurora" aria-hidden />
+      <nav className="rail" aria-label="GhostVPN">
+        <img className="logo" src={appIconUrl} alt="GhostVPN" />
+        <RailButton label="Home" active={screen === "home"} onClick={() => setScreen("home")}>
+          <IconShield />
+        </RailButton>
+        <RailButton label="Invite friends" active={screen === "invite"} onClick={() => setScreen("invite")}>
+          <IconPlus />
+        </RailButton>
+        <RailButton label="Admin" active={screen === "admin"} onClick={() => setScreen("admin")}>
+          <IconCrown />
+        </RailButton>
+        <div className="grow" />
+        <RailButton label="Settings" active={screen === "settings"} onClick={() => setScreen("settings")}>
+          <IconGear />
+        </RailButton>
+      </nav>
+      <main className="panel">
+        <div key={screen} className="screen-in">
+          {screen === "home" ? <Home {...props} /> : null}
+          {screen === "invite" ? <Invite {...props} /> : null}
+          {screen === "admin" ? (
+            <Admin {...props} peers={peers} error={adminError} reload={loadPeers} kick={kick} />
+          ) : null}
+          {screen === "settings" ? <Settings {...props} /> : null}
         </div>
-      ) : null}
-      <nav className="rail" aria-label="Primary">
-        <img className="brand" src={appIconUrl} alt="" />
-        <Nav id="home" screen={screen} setScreen={setScreen} label="Home" icon={<IconHome />} />
-        <Nav id="usage" screen={screen} setScreen={setScreen} label="Usage" icon={<IconUsage />} />
-        <Nav id="gaming" screen={screen} setScreen={setScreen} label="Gaming" icon={<IconGame />} />
-        <Nav id="settings" screen={screen} setScreen={setScreen} label="Settings" icon={<IconSettings />} />
-        <Nav id="invite" screen={screen} setScreen={setScreen} label="Invite" icon={<IconInvite />} />
-        <Nav id="admin" screen={screen} setScreen={setScreen} label="Admin" icon={<IconAdmin />} />
-        <Nav id="about" screen={screen} setScreen={setScreen} label="About" icon={<IconAbout />} />
-      </nav>
-      <main className="stage">
-        {screen === "home" ? (
-          <div className="home">
-            <section className="glass orb-card">
-              <p className="kicker">{connected ? "Protected" : "Ready"}</p>
-              <h1>{connected ? "You're in" : state.phase === "connecting" ? "Connecting" : "GhostVPN"}</h1>
-              <div className="orb-wrap">
-                <button className={`orb${connected ? " on" : " off"}${state.phase === "connecting" ? " busy" : ""}`} type="button" onClick={() => void toggle()} aria-label={connected ? "Disconnect" : "Connect"}>
-                  <span className="mint-glow" />
-                  <img className={`emblem${connected ? " show" : ""}`} src={connectedUrl} alt="" />
-                  <img className={`emblem${!connected ? " show" : ""}`} src={disconnectedUrl} alt="" />
-                </button>
-                <span className="halo" />
-                <span className="halo late" />
-              </div>
-              <p>{connected ? "Disconnect" : "Connect"}</p>
-              {state.message ? <p className="banner">{state.message}</p> : null}
-            </section>
-            <div className="stack">
-              <section className="glass server">
-                <div>
-                  <span>Server</span>
-                  <h2>{flag} {state.serverName}</h2>
-                  <p>{state.location}</p>
-                </div>
-                <strong className={connected ? "tick" : ""}>{connected ? formatPing(state.pingMs) : "Idle"}</strong>
-              </section>
-              <div className="stats">
-                <div className="glass stat"><span>Down</span><strong>{connected ? `${down} Mb/s` : "—"}</strong></div>
-                <div className="glass stat"><span>Up</span><strong>{connected ? `${Math.max(1, Math.round(down / 6))} Mb/s` : "—"}</strong></div>
-                <div className="glass stat"><span>Data used</span><strong>{formatBytes((state.rxBytes ?? 0) + (state.txBytes ?? 0) || state.monthBytes)}</strong></div>
-                <div className="glass stat"><span>Session</span><strong>{elapsed}</strong></div>
-              </div>
-              <section className="glass stat">
-                <span>Live speed</span>
-                <Speed samples={samples} />
-              </section>
-              <section className="glass row">
-                <div>
-                  <strong>Ghost Mode</strong>
-                  <p>Kill switch, ad blocking, and leak protection.</p>
-                </div>
-                <button className={`switch${state.ghostMode ? " on" : ""}`} type="button" aria-pressed={state.ghostMode} onClick={() => void command("ghost", { enabled: !state.ghostMode })}><i /></button>
-              </section>
-              <section className="glass row">
-                <div>
-                  <strong className={connected ? "tick" : ""}>{connected ? "IP hidden" : "Not protected yet"}</strong>
-                  <p>{leak || "Public IP and DNS should match the server."}</p>
-                </div>
-                <button className="btn quiet" type="button" onClick={() => void command("leak").then((value) => {
-                  const row = value as { matchesServer?: boolean; dnsProtected?: boolean; ip?: string } | null;
-                  if (!window.ghost) setLeak("IP matches the server · DNS protected");
-                  else setLeak(row?.matchesServer ? "IP matches the server" : `Seen as ${row?.ip || "unknown"}`);
-                })}>Leak check</button>
-              </section>
-              <div className="actions">
-                <button className="btn" type="button" onClick={() => void runSpeed()}>Speed test</button>
-                <button className="btn quiet" type="button" onClick={() => setScreen("invite")}>Invite a friend</button>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {screen === "usage" ? (
-          <section className="stack">
-            <div>
-              <p className="kicker">Usage</p>
-              <h1>Speed and data</h1>
-              <p className="lede">The test runs through the tunnel when you're connected.</p>
-            </div>
-            <div className="stats">
-              <div className="glass stat"><span>Down</span><strong>{formatBytes(state.rxBytes)}</strong></div>
-              <div className="glass stat"><span>Up</span><strong>{formatBytes(state.txBytes)}</strong></div>
-              <div className="glass stat"><span>This month</span><strong>{formatBytes(state.monthBytes)}</strong></div>
-              <div className="glass stat"><span>Alert</span><strong>{state.dataAlertGb ? `${state.dataAlertGb} GB` : "Off"}</strong></div>
-            </div>
-            <section className="glass stat">
-              <span>Speed test</span>
-              <h1 style={{ fontSize: 42 }}>{speed || (testing ? "Testing…" : "Ready")}</h1>
-              <div className={`meter${testing ? " run" : ""}`}><b style={speed && !testing ? { width: "78%" } : undefined} /></div>
-              <div className="actions" style={{ marginTop: 14 }}>
-                <button className="btn" type="button" onClick={() => void runSpeed()}>{testing ? "Running" : "Start test"}</button>
-              </div>
-            </section>
-          </section>
-        ) : null}
-
-        {screen === "gaming" ? (
-          <section className="stack">
-            <div>
-              <p className="kicker">Gaming mode</p>
-              <h1>Live ping</h1>
-              <p className="lede">Lower latency tuning, then a look at common regions through the tunnel.</p>
-            </div>
-            <section className="glass row">
-              <div>
-                <strong>Low-latency tuning</strong>
-                <p>Uses a smaller packet size while this is on.</p>
-              </div>
-              <button className={`switch${state.gamingMode ? " on" : ""}`} type="button" aria-pressed={state.gamingMode} onClick={() => void command("gaming", { enabled: !state.gamingMode })}><i /></button>
-            </section>
-            <div className="stats">
-              {pings.map((row) => (
-                <div className="glass stat" key={row.region}>
-                  <span>{row.region}</span>
-                  <strong>{row.ms === null ? "—" : `${row.ms} ms`}</strong>
-                </div>
-              ))}
-            </div>
-            <button className="btn quiet" type="button" onClick={() => void command("pings").then((value) => {
-              if (Array.isArray(value)) setPings(value as typeof pings);
-            })}>Refresh pings</button>
-          </section>
-        ) : null}
-
-        {screen === "settings" ? (
-          <section className="stack">
-            <div>
-              <p className="kicker">Settings</p>
-              <h1>Make it quiet</h1>
-            </div>
-            <Toggle title="Ghost Mode" body="Kill switch, ad blocking, and leak protection together." on={state.ghostMode} onClick={() => void command("ghost", { enabled: !state.ghostMode })} />
-            <Toggle title="Connect on launch" body="On public or unknown Wi-Fi, GhostVPN connects by itself." on={state.connectOnLaunch} onClick={() => void command("launch", { enabled: !state.connectOnLaunch })} />
-            <Toggle title="Start with Windows" body="Bring the tunnel up when you sign in." on={state.startOnBoot} onClick={() => void window.ghost?.setStartOnBoot(!state.startOnBoot).then(setState)} />
-            <Toggle title="Kill switch" body="If the tunnel drops, block everything else." on={state.killSwitch} onClick={() => void window.ghost?.setKillSwitch(!state.killSwitch).then(setState)} />
-            <Toggle title="Block ads and trackers" body="Uses the private DNS on the tunnel." on={state.adBlock} onClick={() => void command("adblock", { enabled: !state.adBlock })} />
-            <Toggle title="Gaming mode" body="Open the live regional ping." on={state.gamingMode} onClick={() => { void command("gaming", { enabled: !state.gamingMode }); setScreen("gaming"); }} />
-            <div className="glass row">
-              <div><strong>Accent</strong><p>Mint, violet, or cyan.</p></div>
-              <div className="chips">
-                {(["mint", "violet", "cyan"] as const).map((accent) => (
-                  <button key={accent} className={state.accent === accent ? "on" : ""} type="button" onClick={() => void command("accent", { accent })}>{accent}</button>
-                ))}
-              </div>
-            </div>
-            <div className="glass row">
-              <div><strong>Trusted home networks</strong><p>{state.trustedNetworks.join(", ") || "None yet."} {state.networkName ? `Current: ${state.networkName}` : ""}</p></div>
-              <button className="btn quiet" type="button" onClick={() => void command("trust")}>Trust this network</button>
-            </div>
-            <label>Monthly data alert (GB)
-              <input className="field" defaultValue={state.dataAlertGb} onBlur={(event) => void command("alert", { gb: Number(event.target.value) })} />
-            </label>
-            <div className="glass row">
-              <div><strong>Owner tools</strong><p>Paste the admin token from the server once.</p></div>
-            </div>
-            <input className="field" placeholder="Admin token" value={token} onChange={(event) => setToken(event.target.value)} />
-            <button className="btn" type="button" onClick={() => void command("admin", { token }).then(() => setScreen("admin"))}>Unlock admin</button>
-          </section>
-        ) : null}
-
-        {screen === "invite" ? (
-          <section className="stack">
-            <div>
-              <p className="kicker">Friends</p>
-              <h1>One-tap invite</h1>
-              <p className="lede">A link or QR the owner can revoke.</p>
-            </div>
-            <section className="glass stat" style={{ textAlign: "center" }}>
-              {qr ? <img className="qr" alt="Invite QR" src={qr} /> : <p className="lede">Create a link to show the code.</p>}
-              {invite ? <p className="lede">{invite}</p> : null}
-              <button className="btn" type="button" onClick={() => void command("invite", { label: "friend" }).then((value) => {
-                const link = String((value as { invite?: string } | null)?.invite || "");
-                if (link) setInvite(link);
-                else if (!window.ghost) setInvite("ghostvpn://import?host=203.0.113.10&port=8443&code=FRIEND-INVITE");
-              })}>Create invite</button>
-            </section>
-          </section>
-        ) : null}
-
-        {screen === "admin" ? (
-          <section className="stack">
-            <div>
-              <p className="kicker">Admin</p>
-              <h1>People on the tunnel</h1>
-              <p className="lede">{state.adminUnlocked ? "Kick drops them now. Block stops them coming back." : "Unlock with the admin token from the server."}</p>
-            </div>
-            {state.adminUnlocked ? (
-              <>
-                <button className="btn quiet" type="button" onClick={() => void command("peers").then((value) => {
-                  const rows = (value as { peers?: typeof peers } | null)?.peers;
-                  if (rows) setPeers(rows);
-                })}>Refresh</button>
-                {peers.map((peer) => (
-                  <div className="glass row" key={peer.clientId || peer.name}>
-                    <div>
-                      <strong>{peer.name}</strong>
-                      <p>{peer.blocked ? "Blocked" : "Allowed"} · {formatBytes((peer.transferRx ?? 0) + (peer.transferTx ?? 0))} · {peer.lastHandshake || "last seen unknown"}</p>
-                    </div>
-                    <div className="actions">
-                      <button className="btn quiet" type="button" onClick={() => void command("kick", { id: peer.clientId })}>Kick</button>
-                      <button className="btn" type="button" onClick={() => void command("block", { id: peer.clientId })}>Block</button>
-                    </div>
-                  </div>
-                ))}
-              </>
-            ) : (
-              <button className="btn" type="button" onClick={() => setScreen("settings")}>Unlock in Settings</button>
-            )}
-          </section>
-        ) : null}
-
-        {screen === "about" ? (
-          <section className="stack">
-            <img className="about-mark" src={masterUrl} alt="" />
-            <div>
-              <p className="kicker">About</p>
-              <h1>GhostVPN 1.3</h1>
-              <p className="lede">A private tunnel for you and a few friends. The protocol underneath is WireGuard. GhostVPN does not invent its own cryptography.</p>
-              <p className="lede">{state.location}. {state.serverReady ? "This build is linked to the server." : "This build is still waiting for the server address."}</p>
-            </div>
-            <button className="btn quiet" type="button" onClick={() => void window.ghost?.openWireGuardDownload()}>Protocol details</button>
-          </section>
-        ) : null}
       </main>
-      <nav className="dock" aria-label="Primary">
-        <Nav id="home" screen={screen} setScreen={setScreen} label="Home" icon={<IconHome />} />
-        <Nav id="usage" screen={screen} setScreen={setScreen} label="Usage" icon={<IconUsage />} />
-        <Nav id="gaming" screen={screen} setScreen={setScreen} label="Gaming" icon={<IconGame />} />
-        <Nav id="settings" screen={screen} setScreen={setScreen} label="Settings" icon={<IconSettings />} />
-        <Nav id="invite" screen={screen} setScreen={setScreen} label="Invite" icon={<IconInvite />} />
-        <Nav id="admin" screen={screen} setScreen={setScreen} label="Admin" icon={<IconAdmin />} />
-        <Nav id="about" screen={screen} setScreen={setScreen} label="About" icon={<IconAbout />} />
-      </nav>
+      {toast || state.message ? <div className="toast">{toast || state.message}</div> : null}
     </div>
   );
 }
 
-function emptyState(): AppState {
-  return { ...previewState, phase: "idle", pingMs: null, rxBytes: null, txBytes: null, connectedAt: null, adminUnlocked: false, message: null, ghostMode: false, killSwitch: false, gamingMode: false };
+type ScreenProps = {
+  state: AppState;
+  stats: ServerStats | null;
+  leak: Leak;
+  speed: Speed;
+  busy: string;
+  toggle: () => Promise<void>;
+  runLeak: () => Promise<void>;
+  runSpeed: () => Promise<void>;
+  command: <T>(name: string, payload?: Record<string, unknown>) => Promise<T | null>;
+  copyLink: () => Promise<void>;
+  setScreen: (screen: Screen) => void;
+};
+
+function Home({ state, stats, leak, busy, toggle, runLeak, runSpeed, speed, command, setScreen }: ScreenProps): ReactElement {
+  const on = state.phase === "connected";
+  const working = state.phase === "connecting" || state.phase === "disconnecting";
+  const title = on ? "You're in" : state.phase === "connecting" ? "Connecting" : state.phase === "disconnecting" ? "Going quiet" : state.phase === "error" ? "Not connected" : "Standing by";
+  const subtitle = on
+    ? state.connectOnLaunch ? "Connected automatically" : "Connected"
+    : state.phase === "connecting" ? "Opening the tunnel to London" : state.phase === "error" ? "Tap the reaper to try again" : "Tap the reaper to connect";
+  return (
+    <div className="home">
+      <section className="left">
+        <span className="pill">LONDON</span>
+        <h1 className="title">{title}</h1>
+        <p className="subtitle">{subtitle}</p>
+        <Orb on={on} busy={working} onClick={() => void toggle()} connectedUrl={connectedUrl} disconnectedUrl={disconnectedUrl} />
+        <button className="link-button" type="button" onClick={() => void toggle()} disabled={working}>
+          {on ? "Disconnect" : working ? "Please wait" : "Connect"}
+        </button>
+        <div className="glass speed-card">
+          <div className="row-between">
+            <span className="card-title">Live speed</span>
+            <button className="mini" type="button" onClick={() => void runSpeed()} disabled={!on || busy === "speed"}>
+              {busy === "speed" ? "Testing…" : speed ? `${speed.downMbps.toFixed(1)} ↓ ${speed.upMbps.toFixed(1)} ↑ Mbps` : "Speed test"}
+            </button>
+          </div>
+          <Waves values={on ? state.history : []} />
+        </div>
+      </section>
+      <section className="right">
+        <div className="glass location">
+          <UkFlag />
+          <div>
+            <strong>{state.location}</strong>
+            <span>{on && state.pingMs !== null ? `${state.pingMs} ms` : "—"}</span>
+            <em className={on ? "badge on" : "badge"}>{on ? "Connected" : state.phase === "connecting" ? "Connecting" : "Off"}</em>
+          </div>
+        </div>
+        <div className={on ? "ip-pill on" : "ip-pill"}>{on ? "IP Hidden" : "IP Visible"}</div>
+        <div className="two">
+          <CheckTile title="Kill switch" on={state.killSwitch} onClick={() => void window.ghost?.setKillSwitch(!state.killSwitch)} />
+          <CheckTile title="Ghost Mode" on={state.ghostMode} onClick={() => void command("ghost", { enabled: !state.ghostMode })} />
+        </div>
+        <div className="glass leak">
+          <div>
+            <button className="card-title plain" type="button" onClick={() => void runLeak()} disabled={!on || busy === "leak"}>
+              {busy === "leak" ? "Checking…" : "Leak check"}
+            </button>
+            <Check ok={Boolean(on && leak?.ipHidden)} label="IP hidden" />
+            <Check ok={Boolean(on && leak?.dnsHidden)} label="DNS hidden" />
+          </div>
+          <div className="leak-right">
+            <span>{stats?.blocked != null ? `${stats.blocked.toLocaleString("en-GB")} ads & trackers` : "— ads & trackers"}</span>
+            <span>{stats?.queries != null ? `${stats.queries.toLocaleString("en-GB")} lookups` : ""}</span>
+            <button className="mini" type="button" onClick={() => setScreen("invite")}>Invite friends</button>
+          </div>
+        </div>
+        <div className="two">
+          <Tile label="SESSION" value={session(state)} />
+          <Tile label="DATA" value={on ? formatBytes((state.rxBytes ?? 0) + (state.txBytes ?? 0)) : formatBytes(state.monthBytes)} />
+          <Tile label="DOWN" value={on ? `${mbps(state.downBps)} Mbps` : "—"} arrow="↘" />
+          <Tile label="UP" value={on ? `${mbps(state.upBps)} Mbps` : "—"} arrow="↗" />
+        </div>
+      </section>
+    </div>
+  );
 }
 
-function Nav({ id, screen, setScreen, label, icon }: { id: Screen; screen: Screen; setScreen: (screen: Screen) => void; label: string; icon: ReactNode }): ReactElement {
+function Invite({ stats, copyLink }: ScreenProps): ReactElement {
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    void QRCode.toDataURL(DOWNLOAD_LINK, { margin: 1, width: 420, color: { dark: "#0b0d16", light: "#ffffff" } }).then(setQr);
+  }, []);
   return (
-    <button className={screen === id ? "active" : ""} type="button" aria-current={screen === id ? "page" : undefined} onClick={() => setScreen(id)}>
-      {icon}
-      <span>{label}</span>
+    <div className="page">
+      <h1 className="page-title">Invite friends</h1>
+      <p className="page-sub">A private tunnel for you and a few friends.</p>
+      <div className="invite">
+        <div className="glass qr-card">{qr ? <img src={qr} alt="QR code for the GhostVPN download" /> : null}</div>
+        <div className="invite-side">
+          <div className="glass link-box">{DOWNLOAD_LINK.replace("https://", "")}</div>
+          <div className="buttons">
+            <button className="primary" type="button" onClick={() => void copyLink()}>Copy link</button>
+            <button className="ghost-btn" type="button" onClick={() => void window.open(DOWNLOAD_LINK)}>Open page</button>
+          </div>
+          <p className="muted">
+            They scan it or open the link, install GhostVPN and open it. It joins London and connects by itself. Nothing else to set up.
+          </p>
+          <p className="online-dot">{stats?.online != null ? `${stats.online} ${stats.online === 1 ? "device" : "devices"} online now` : "Friends online: —"}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Admin({
+  state,
+  stats,
+  copyLink,
+  command,
+  setScreen,
+  peers,
+  error,
+  reload,
+  kick,
+}: ScreenProps & { peers: PeerRow[]; error: string; reload: () => Promise<void>; kick: (id: string, block: boolean) => Promise<void> }): ReactElement {
+  const [token, setToken] = useState("");
+  const online = peers.filter(isOnline).length || stats?.online || 0;
+  const total = peers.reduce((sum, peer) => sum + (peer.transferRx ?? 0) + (peer.transferTx ?? 0), 0) || stats?.transferBytes || 0;
+  const alertBytes = state.dataAlertGb * 1_000_000_000;
+  if (!state.adminUnlocked) {
+    return (
+      <div className="page">
+        <h1 className="page-title">Admin</h1>
+        <p className="page-sub">Your private network</p>
+        <div className="glass unlock">
+          <p>Paste the admin token from your server's credentials file. It stays on this PC.</p>
+          <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Admin token" />
+          <button className="primary" type="button" disabled={token.trim().length < 8} onClick={() => void command("admin", { token: token.trim() })}>
+            Unlock
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="page">
+      <h1 className="page-title">Admin</h1>
+      <p className="page-sub">Your private network</p>
+      <div className="three">
+        <div className="glass stat-pill"><b>{online}</b> online</div>
+        <div className="glass stat-pill"><b>{formatBytes(total)}</b> total</div>
+        <div className="glass stat-pill"><b>London</b></div>
+      </div>
+      <div className="glass peers">
+        {peers.length === 0 ? <p className="muted pad">{error || "No devices yet."}</p> : null}
+        {peers.map((peer) => (
+          <div className="peer" key={peer.clientId}>
+            <IconUser />
+            <span className="peer-name">{peer.name}</span>
+            <span className="peer-role">{peer.name === state.networkName || /zane/i.test(peer.name) ? "You" : "Friend"}</span>
+            <span className="peer-data">{formatBytes((peer.transferRx ?? 0) + (peer.transferTx ?? 0))}</span>
+            <span className={peer.blocked ? "peer-status blocked" : isOnline(peer) ? "peer-status on" : "peer-status"}>
+              {peer.blocked ? "Blocked" : isOnline(peer) ? "Connected" : "Offline"}
+            </span>
+            <span className="peer-actions">
+              {!peer.blocked ? (
+                <>
+                  <button className="mini" type="button" onClick={() => void kick(peer.clientId, false)}>Kick</button>
+                  <button className="mini" type="button" onClick={() => void kick(peer.clientId, true)}>Block</button>
+                </>
+              ) : null}
+            </span>
+          </div>
+        ))}
+        {error && peers.length > 0 ? <p className="error pad">{error}</p> : null}
+      </div>
+      <div className="admin-bottom">
+        <div className="glass buttons-card">
+          <button className="primary" type="button" onClick={() => setScreen("invite")}>Invite friends</button>
+          <button className="ghost-btn" type="button" onClick={() => void copyLink()}>Copy link</button>
+          <button className="ghost-btn" type="button" onClick={() => void reload()}>Refresh</button>
+        </div>
+        <div className="glass alerts">
+          <span className="card-title">Data alerts</span>
+          <div className="bar"><i style={{ width: `${Math.min(100, (state.monthBytes / Math.max(1, alertBytes)) * 100)}%` }} /></div>
+          <span className="muted small">{formatBytes(state.monthBytes)} of {state.dataAlertGb} GB used this month</span>
+        </div>
+      </div>
+      <button className="text-button" type="button" onClick={() => void command("admin", { token: "" })}>Lock admin</button>
+    </div>
+  );
+}
+
+function Settings({ state, command, speed, busy, runSpeed }: ScreenProps): ReactElement {
+  const [network, setNetwork] = useState("");
+  return (
+    <div className="page settings">
+      <h1 className="page-title">Settings</h1>
+      <p className="page-sub">Protection that starts itself</p>
+      <div className="settings-grid">
+        <div>
+          <Toggle title="Auto-connect" body="Connect as soon as GhostVPN opens." on={state.connectOnLaunch} onChange={(v) => void command("launch", { enabled: v })} />
+          <Toggle title="Kill switch" body="Block all traffic if the tunnel drops (Windows Firewall)." on={state.killSwitch} onChange={(v) => void window.ghost?.setKillSwitch(v)} />
+          <Toggle title="Ghost Mode" body="Ad blocking, leak check and kill switch together." on={state.ghostMode} onChange={(v) => void command("ghost", { enabled: v })} />
+          <Toggle title="Block ads and trackers" body="London's AdGuard filters DNS for you." on={state.adBlock} onChange={(v) => void command("adblock", { enabled: v })} />
+          <Toggle title="Start with Windows" body="Bring the tunnel up when you sign in." on={state.startOnBoot} onChange={(v) => void window.ghost?.setStartOnBoot(v)} />
+          <Toggle title="Gaming mode" body="Smaller packets (MTU 1280) for steadier game ping." on={state.gamingMode} onChange={(v) => void command("gaming", { enabled: v })} />
+        </div>
+        <div>
+          <div className="glass block">
+            <span className="card-title">Smart Wi-Fi</span>
+            <p className="muted small">GhostVPN auto-connects everywhere except trusted networks.</p>
+            {state.trustedNetworks.map((name) => (
+              <div className="trusted" key={name}>
+                <span>{name}</span>
+                <button className="mini" type="button" onClick={() => void command("untrust", { name })}>Remove</button>
+              </div>
+            ))}
+            <div className="trusted">
+              <input value={network} onChange={(event) => setNetwork(event.target.value)} placeholder={state.networkName || "Wi-Fi name"} />
+              <button className="mini" type="button" onClick={() => { void command("trust", { name: network }); setNetwork(""); }}>Trust</button>
+            </div>
+          </div>
+          <div className="glass block">
+            <span className="card-title">Data alerts</span>
+            <div className="chips">
+              {[0, 10, 50, 100].map((gb) => (
+                <button key={gb} className={state.dataAlertGb === gb ? "chip on" : "chip"} type="button" onClick={() => void command("alert", { gb })}>
+                  {gb === 0 ? "Off" : `${gb} GB`}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="glass block">
+            <div className="row-between">
+              <span className="card-title">Speed test</span>
+              <button className="mini" type="button" disabled={state.phase !== "connected" || busy === "speed"} onClick={() => void runSpeed()}>
+                {busy === "speed" ? "Testing…" : "Run"}
+              </button>
+            </div>
+            <p className="speed-result">
+              {speed ? <>{speed.downMbps.toFixed(1)} <small>Mbps down</small> {speed.upMbps.toFixed(1)} <small>Mbps up</small> {speed.pingMs} <small>ms</small></> : <small>Through the tunnel to London</small>}
+            </p>
+          </div>
+          <p className="muted small about">GhostVPN {state.version} · WireGuard built in · {state.wireguardInstalled ? "tunnel service ready" : "tunnel service missing"}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ pieces
+
+function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: ReactNode }): ReactElement {
+  return (
+    <button className={active ? "rail-btn active" : "rail-btn"} type="button" title={label} aria-label={label} onClick={onClick}>
+      {children}
     </button>
   );
 }
 
-function Toggle({ title, body, on, onClick }: { title: string; body: string; on: boolean; onClick: () => void }): ReactElement {
+function CheckTile({ title, on, onClick }: { title: string; on: boolean; onClick: () => void }): ReactElement {
   return (
-    <div className="glass row">
-      <div><strong>{title}</strong><p>{body}</p></div>
-      <button className={`switch${on ? " on" : ""}`} type="button" aria-pressed={on} onClick={onClick}><i /></button>
+    <button className="glass check-tile" type="button" onClick={onClick}>
+      <span>
+        <strong>{title}</strong>
+        <small>{on ? "On" : "Off"}</small>
+      </span>
+      <i className={on ? "tick on" : "tick"}>✓</i>
+    </button>
+  );
+}
+
+function Check({ ok, label }: { ok: boolean; label: string }): ReactElement {
+  return (
+    <span className={ok ? "check ok" : "check"}>
+      <i>✓</i>
+      {label}
+    </span>
+  );
+}
+
+function Tile({ label, value, arrow }: { label: string; value: string; arrow?: string }): ReactElement {
+  return (
+    <div className="glass tile">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      {arrow ? <em>{arrow}</em> : null}
     </div>
   );
 }
 
-function Speed({ samples }: { samples: number[] }): ReactElement {
-  const max = Math.max(20, ...samples);
-  const d = samples.map((value, index) => `${(index / Math.max(1, samples.length - 1)) * 320},${78 - (value / max) * 64}`).join(" ");
+function Toggle({ title, body, on, onChange }: { title: string; body: string; on: boolean; onChange: (value: boolean) => void }): ReactElement {
   return (
-    <svg className="graph" viewBox="0 0 320 86" aria-hidden="true">
-      <polyline fill="none" stroke="url(#speed)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" points={d} />
+    <button className="glass toggle" type="button" onClick={() => onChange(!on)} aria-pressed={on}>
+      <span>
+        <strong>{title}</strong>
+        <small>{body}</small>
+      </span>
+      <i className={on ? "switch on" : "switch"} />
+    </button>
+  );
+}
+
+function Waves({ values }: { values: number[] }): ReactElement {
+  const ref = useRef<SVGSVGElement>(null);
+  const w = 300;
+  const h = 96;
+  const data = values.length > 1 ? values : [];
+  const max = Math.max(1, ...data);
+  const points = data.map((v, i) => [(i / (data.length - 1)) * w, h - 8 - (v / max) * (h - 20)]);
+  const line = points.map(([x, y], i) => (i === 0 ? `M${x},${y}` : `L${x},${y}`)).join(" ");
+  const back = points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x},${Math.min(h, y + 14 + Math.sin(i) * 6)}`).join(" ");
+  return (
+    <svg ref={ref} className="waves" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
       <defs>
-        <linearGradient id="speed" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#9af7d9" />
-          <stop offset="100%" stopColor="#c4b5fd" />
+        <linearGradient id="wv1" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#8cf5d2" stopOpacity="0.9" />
+          <stop offset="1" stopColor="#a78bfa" stopOpacity="0.9" />
+        </linearGradient>
+        <linearGradient id="wv2" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#a78bfa" stopOpacity="0.55" />
+          <stop offset="1" stopColor="#a78bfa" stopOpacity="0.05" />
         </linearGradient>
       </defs>
+      {data.length > 1 ? (
+        <>
+          <path d={`${back} L${w},${h} L0,${h} Z`} fill="url(#wv2)" />
+          <path d={`${line} L${w},${h} L0,${h} Z`} fill="url(#wv1)" opacity="0.75" />
+        </>
+      ) : (
+        <path d={`M0,${h - 10} L${w},${h - 10}`} stroke="rgba(255,255,255,0.18)" strokeWidth="2" fill="none" />
+      )}
     </svg>
   );
 }
 
-function IconHome(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" /></svg>;
+function UkFlag(): ReactElement {
+  return (
+    <svg className="flag" viewBox="0 0 60 60" aria-label="United Kingdom">
+      <clipPath id="fc"><circle cx="30" cy="30" r="30" /></clipPath>
+      <g clipPath="url(#fc)">
+        <rect width="60" height="60" fill="#012169" />
+        <path d="M0,0 L60,60 M60,0 L0,60" stroke="#fff" strokeWidth="12" />
+        <path d="M0,0 L60,60 M60,0 L0,60" stroke="#C8102E" strokeWidth="5" />
+        <path d="M30,0 V60 M0,30 H60" stroke="#fff" strokeWidth="18" />
+        <path d="M30,0 V60 M0,30 H60" stroke="#C8102E" strokeWidth="10" />
+      </g>
+    </svg>
+  );
 }
-function IconUsage(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 16l4-5 4 3 4-7 4 4" /><path d="M4 20h16" /></svg>;
+
+const icon = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+function IconShield(): ReactElement { return <svg {...icon}><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" /><path d="M12 3v18" /></svg>; }
+function IconPlus(): ReactElement { return <svg {...icon}><path d="M12 5v14M5 12h14" /></svg>; }
+function IconCrown(): ReactElement { return <svg {...icon}><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5z" /></svg>; }
+function IconGear(): ReactElement { return <svg {...icon}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" /></svg>; }
+function IconUser(): ReactElement { return <svg {...icon} width={18} height={18}><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>; }
+
+// ------------------------------------------------------------------ helpers
+
+function screenFor(preview: string | null): Screen {
+  if (preview === "admin" || preview === "invite" || preview === "settings") return preview;
+  return "home";
 }
-function IconGame(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="8" width="18" height="10" rx="4" /><path d="M8 13H6m1-1v2M16 12.5h.01M18 14.5h.01" /></svg>;
+
+function isOnline(peer: PeerRow): boolean {
+  if (!peer.lastHandshake) return false;
+  const stamp = Date.parse(peer.lastHandshake);
+  return Number.isFinite(stamp) && Date.now() - stamp < 180_000;
 }
-function IconSettings(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="3" /><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" /></svg>;
+
+function mbps(bitsPerSecond: number): string {
+  const value = bitsPerSecond / 1_000_000;
+  return value >= 100 ? value.toFixed(0) : value.toFixed(1);
 }
-function IconInvite(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M16 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4zM8 13a3 3 0 1 0-3-3 3 3 0 0 0 3 3zM16 13c3 0 6 1.5 6 4v1H10v-1c0-2.5 3-4 6-4zM8 13c.5 0 1 0 1.5.1" /></svg>;
+
+function session(state: AppState): string {
+  if (state.phase !== "connected" || !state.connectedAt) return "00:00:00";
+  const seconds = Math.max(0, Math.floor((Date.now() - state.connectedAt) / 1000));
+  return [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":");
 }
-function IconAdmin(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M12 3 5 6v6c0 4.5 3 7 7 9 4-2 7-4.5 7-9V6z" /></svg>;
-}
-function IconAbout(): ReactElement {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 8h.01" /></svg>;
+
+function cleanError(message: string): string {
+  return message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, "");
 }
