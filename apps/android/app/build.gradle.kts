@@ -12,8 +12,8 @@ android {
         applicationId = "family.ghost.vpn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.7.1"
+        versionCode = 12
+        versionName = "1.7.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Host that serves one-tap invite pages (from the never-committed ghostvpn.config.json).
         val inviteHost = try {

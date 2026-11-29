@@ -42,7 +42,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - name: Build unsigned exe and msi
+      - name: Build unsigned Windows installer (exe only)
         working-directory: apps/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -54,7 +54,6 @@ jobs:
           name: GhostVPN-windows
           path: |
             apps/desktop/release/*.exe
-            apps/desktop/release/*.msi
           if-no-files-found: error
 
   android:

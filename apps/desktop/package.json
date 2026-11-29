@@ -1,6 +1,6 @@
 {
   "name": "ghostvpn-desktop",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "private": true,
   "description": "GhostVPN for Windows. A friendly front door for the official WireGuard tunnel.",
   "author": "GhostVPN",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
     "dev": "vite",
-    "pack:win": "npm run build && electron-builder --win nsis msi --x64"
+    "pack:win": "npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "1.1.6",
@@ -95,12 +95,6 @@
           "arch": [
             "x64"
           ]
-        },
-        {
-          "target": "msi",
-          "arch": [
-            "x64"
-          ]
         }
       ],
       "icon": "build/icon.ico",
@@ -108,17 +102,23 @@
       "requestedExecutionLevel": "requireAdministrator"
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": true,
-      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
       "shortcutName": "GhostVPN",
+      "uninstallDisplayName": "GhostVPN",
       "artifactName": "GhostVPN-Setup-${version}.${ext}",
       "include": "build/installer.nsh"
     },
-    "msi": {
-      "oneClick": false,
-      "perMachine": false,
-      "artifactName": "GhostVPN-Setup-${version}.${ext}"
-    }
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "GhostFaceModz",
+        "repo": "GhostVPN"
+      }
+    ]
   }
 }
