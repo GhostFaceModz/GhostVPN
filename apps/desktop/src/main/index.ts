@@ -26,6 +26,8 @@ type Persisted = {
   gamingMode: boolean;
   accent: "mint" | "violet" | "cyan";
   trustedNetworks: string[];
+  /** Only true once the user adds a trusted network themselves. Old lists never block connect-on-open. */
+  trustedActive: boolean;
   adminToken: string;
   dataAlertGb: number;
   monthKey: string;
@@ -82,6 +84,7 @@ const defaults: Persisted = {
   gamingMode: false,
   accent: "mint",
   trustedNetworks: [],
+  trustedActive: false,
   adminToken: "",
   dataAlertGb: 50,
   monthKey: "",
@@ -141,7 +144,9 @@ function load(): Persisted {
     const profile = parsed.profile ?? null;
     // 1.4 saved the gateway from a /32 address (the PC itself), so ping showed nothing useful.
     if (profile) profile.gateway = parseWgConfig(profile.configText).gateway || profile.gateway;
-    return { ...defaults, ...parsed, profile, trustedNetworks: parsed.trustedNetworks ?? [], usageDaily: parsed.usageDaily ?? {} };
+    // Before 1.7.3 a saved trusted network silently kept people disconnected on launch. Lists saved by older builds are dropped.
+    const trustedActive = parsed.trustedActive === true;
+    return { ...defaults, ...parsed, profile, trustedActive, trustedNetworks: trustedActive ? parsed.trustedNetworks ?? [] : [], usageDaily: parsed.usageDaily ?? {} };
   } catch {
     return { ...defaults };
   }
@@ -298,7 +303,7 @@ function broadcast(): void {
 
 function friendly(error: unknown): string {
   if (error instanceof InviteError && /no longer accepted/i.test(error.message)) {
-    return "Ask a friend for a GhostVPN invite link, then click it or paste it on the Home page.";
+    return "This version of GhostVPN can't join the server any more. Download the latest GhostVPN from the Releases page, then open it.";
   }
   if (error instanceof TunnelError || error instanceof InviteError) return error.message;
   if (error instanceof Error && error.message) return error.message;
@@ -829,9 +834,11 @@ async function startupJoin(): Promise<boolean> {
 }
 
 async function maybeAutoConnect(): Promise<void> {
-  if (!persisted.connectOnLaunch && !process.argv.includes("--autostart") && !persisted.wantOn) return;
+  // A device with no tunnel yet always sets itself up and connects on first open.
+  const firstRun = !persisted.profile;
+  if (!firstRun && !persisted.connectOnLaunch && !process.argv.includes("--autostart") && !persisted.wantOn) return;
   networkName = await currentNetwork();
-  if (networkName && persisted.trustedNetworks.some((item) => item.toLowerCase() === networkName.toLowerCase())) {
+  if (!firstRun && persisted.trustedActive && networkName && persisted.trustedNetworks.some((item) => item.toLowerCase() === networkName.toLowerCase())) {
     message = `Staying off on ${networkName}.`;
     broadcast();
     return;
@@ -1125,6 +1132,7 @@ async function runCommand(name: string, payload: Record<string, unknown>): Promi
     networkName = await currentNetwork();
     const nameOfNetwork = String(payload.name || networkName);
     if (nameOfNetwork && !persisted.trustedNetworks.includes(nameOfNetwork)) persisted.trustedNetworks.push(nameOfNetwork);
+    if (persisted.trustedNetworks.length) persisted.trustedActive = true;
     save();
     broadcast();
     return snapshot();

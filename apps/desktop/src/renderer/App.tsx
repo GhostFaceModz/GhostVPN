@@ -321,7 +321,7 @@ function Home({ state, stats, busy, toggle, runSpeed, speed, command, go, setMod
         <button className="link-button" type="button" onClick={() => void toggle()} disabled={working && !state.reconnecting}>
           {on || state.reconnecting ? "Disconnect" : working ? "Please wait" : "Connect"}
         </button>
-        {!state.profile ? <JoinCard command={command} flash={flash} /> : null}
+        {!state.profile && (state.phase === "error" || state.message) ? <JoinCard command={command} flash={flash} /> : null}
         <div className="glass speed-card">
           <div className="row-between">
             <span className="card-title">Live speed</span>
@@ -375,6 +375,7 @@ function Home({ state, stats, busy, toggle, runSpeed, speed, command, go, setMod
             <span>{stats?.blocked != null ? `${stats.blocked.toLocaleString("en-GB")} ads & trackers` : "— ads & trackers"}</span>
             <span>{stats?.queries != null ? `${stats.queries.toLocaleString("en-GB")} lookups` : ""}</span>
             <button className="mini" type="button" onClick={() => go("invite")}>Invite friends</button>
+            <button className="mini" type="button" onClick={() => go("tools")}>Tools</button>
           </div>
         </div>
         <div className="two">
@@ -605,7 +606,7 @@ function JoinCard({ command, flash }: Pick<ScreenProps, "command" | "flash">): R
   };
   return (
     <div className="glass join-card pop-in">
-      <strong>Have an invite?</strong>
+      <strong>Have an invite link?</strong>
       <p className="muted">Click the link your friend sent and GhostVPN joins by itself. Or paste it here.</p>
       <div className="invite-form">
         <input className="text-input" value={text} placeholder="Paste your invite link" onChange={(event) => setText(event.target.value)} />
@@ -788,7 +789,7 @@ function Settings({ state, command, safe, setModal }: ScreenProps): ReactElement
           </div>
           <div className="glass gblock">
             <strong>Trusted networks</strong>
-            <small className="muted">Stay off on these Wi-Fi networks.</small>
+            <small className="muted">GhostVPN will not connect by itself on these Wi-Fi networks. Empty by default: it connects everywhere.</small>
             {state.trustedNetworks.map((item) => (
               <div className="trusted" key={item}><span>{item}</span><button className="mini" type="button" onClick={() => void command("untrust", { name: item })}>Remove</button></div>
             ))}
@@ -1134,7 +1135,7 @@ function IconBars(): ReactElement { return <svg {...icon}><path d="M6 20V11M12 2
 function IconPlus(): ReactElement { return <svg {...icon}><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>; }
 function IconCrown(): ReactElement { return <svg {...icon}><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5z" /></svg>; }
 function IconGear(): ReactElement { return <svg {...icon}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" /></svg>; }
-function IconWrench(): ReactElement { return <svg {...icon}><path d="M14 6a4 4 0 11-6 3.5L4 13.5 6.5 16l4.1-4.1A4 4 0 0014 6z" /><path d="M4 13.5l2.5 2.5" /></svg>; }
+function IconWrench(): ReactElement { return <svg {...icon}><path d="M14.7 6.3a4 4 0 005 5l-1.6 1.6-2-.4-7.9 7.9a1.8 1.8 0 01-2.6-2.6l7.9-7.9-.4-2z" /><path d="M16.5 3.8a4 4 0 00-3.6 5.3" /></svg>; }
 
 // ------------------------------------------------------------------ helpers
 
@@ -1362,6 +1363,7 @@ function Tools({ setModal }: ScreenProps): ReactElement {
     <>
       <h1 className="page-title">Tools</h1>
       <p className="muted">Checks and boosts that stay on this PC. No paid services.</p>
+      <p className="muted">Not in the app yet: private browser, chat, cloud, email aliases, virtual numbers, vault, call blocker and the cyber toolkit.</p>
       <div className="tool-grid">
         {cards.map(([title, body, mark, modal]) => (
           <button key={title} type="button" className="glass tool-card" onClick={() => setModal(modal)}>

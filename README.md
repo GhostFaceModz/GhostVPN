@@ -6,7 +6,7 @@
 
 A private WireGuard tunnel for you and a few friends. It is not a public VPN service. The server is a small Ubuntu VM you control. The Windows and Android apps are a friendly front door: one big connect button, and they drive the official WireGuard tunnel instead of inventing their own cryptography.
 
-Once a device is enrolled, the app connects automatically when you open it. Version 1.7.2 fixes the Windows installer: it is now a one-click installer that replaces any older GhostVPN (including leftovers from 1.0 to 1.3) and opens the app when it finishes. Version 1.7.1 added one-tap invites: an admin creates a one-time link in the Invite tab and shares it, and the friend taps it to install, join and connect. Version 1.7 adds a Tools section in the glass footer (Android) and side rail (Windows): a QR scanner that checks a link before it opens, a link checker (local heuristics plus the public OpenPhish feed), a Wi-Fi scanner, a permission scanner on Android, breach alerts, and a game booster. New devices join with a one-time invite from an admin. Existing devices keep working when you update. Version 1.6 already shipped the live map, ping overlay, admin controls, Disconnect from the notification or tray, scheduled VPN, custom DNS with per-device family filters, per-app (Android) and per-day traffic, speed boost, achievements, backup and restore, and shortcuts to GhostFlix and GhostGames.
+Once a device is enrolled, the app connects automatically when you open it. Version 1.7.3: open the app and you are connected, with no invite or setup (the official builds carry the access code for the owner's server, built in at release time and never stored in this repo). It also stops saved "trusted Wi-Fi" lists from keeping a PC disconnected, and shows every page name in the Windows rail so Tools is easy to find. Version 1.7.2 fixed the Windows installer: it is now a one-click installer that replaces any older GhostVPN (including leftovers from 1.0 to 1.3) and opens the app when it finishes. Version 1.7.1 added one-tap invites: an admin creates a one-time link in the Invite tab and shares it, and the friend taps it to install, join and connect. Version 1.7 adds a Tools section in the glass footer (Android) and side rail (Windows): a QR scanner that checks a link before it opens, a link checker (local heuristics plus the public OpenPhish feed), a Wi-Fi scanner, a permission scanner on Android, breach alerts, and a game booster. New devices join with a one-time invite from an admin. Existing devices keep working when you update. Version 1.6 already shipped the live map, ping overlay, admin controls, Disconnect from the notification or tray, scheduled VPN, custom DNS with per-device family filters, per-app (Android) and per-day traffic, speed boost, achievements, backup and restore, and shortcuts to GhostFlix and GhostGames.
 
 Version 1.5 added the floating glass dock (Android) and glass rail (Windows), a full-width layout for phones and unfolded foldables, auto-reconnect with drop alerts, a server picker, split tunnelling, friend profiles, usage history, reaper themes, an app lock, one-tap updates and admin that unlocks itself on your own devices.
 
@@ -14,17 +14,17 @@ Version 1.5 added the floating glass dock (Android) and glass rail (Windows), a 
 
 ## Downloads
 
-Get **v1.7.2** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.7.2 links.
+Get **v1.7.3** from the [latest release](https://github.com/GhostFaceModz/GhostVPN/releases/latest) page, or use the pinned v1.7.3 links.
 
-- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.7.2.exe) · [v1.7.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.7.2/GhostVPN-Setup-1.7.2.exe)
-- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.7.2.apk) · [v1.7.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.7.2/GhostVPN-1.7.2.apk)
-- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.7.2](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.7.2/ghostvpn-server.tar.gz)
+- Windows installer: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.7.3.exe) · [v1.7.3](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.7.3/GhostVPN-Setup-1.7.3.exe)
+- Android app: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.7.3.apk) · [v1.7.3](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.7.3/GhostVPN-1.7.3.apk)
+- Server bundle: [latest](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/ghostvpn-server.tar.gz) · [v1.7.3](https://github.com/GhostFaceModz/GhostVPN/releases/download/v1.7.3/ghostvpn-server.tar.gz)
 
 ## Screenshots
 
 These are renders of the real app code (Electron renderer in headless Chrome; Android Compose screens through Robolectric and Roborazzi) filled with sample numbers.
 
-New in 1.7.2: a one-click Windows installer that replaces older installs and launches GhostVPN when it finishes. New in 1.7.1: one-tap invites, real logos for the linked Ghost apps, and a more premium glass UI.
+New in 1.7.3: open the app and it enrols and connects by itself (no invite, no paste), Tools labelled in the Windows rail, and trusted Wi-Fi no longer blocks connect on open. New in 1.7.2: a one-click Windows installer that replaces older installs and launches GhostVPN when it finishes. New in 1.7.1: one-tap invites, real logos for the linked Ghost apps, and a more premium glass UI.
 
 <p>
   <img src="docs/screenshots/android-invite.png" alt="Android: create a one-time invite" width="200">
@@ -182,15 +182,15 @@ Android on an unfolded Galaxy Z Fold5 (about 830 dp wide): the layout fills the 
 ### Windows
 
 1. Nothing else to install. The installer includes WireGuard's own signed tunnel files, so you do not need the WireGuard app.
-2. Download `GhostVPN-Setup-1.7.2.exe` and open it. It is a one-click installer: it replaces any older GhostVPN (one Start Menu entry, one desktop icon), keeps your device keys and enrolment, and opens GhostVPN when it finishes. Windows asks for administrator permission once.
+2. Download `GhostVPN-Setup-1.7.3.exe` and open it. It is a one-click installer: it replaces any older GhostVPN (one Start Menu entry, one desktop icon), keeps your device keys and enrolment, and opens GhostVPN when it finishes. Windows asks for administrator permission once.
 3. Windows SmartScreen will say the publisher is unknown, because the installer is unsigned. Click **More info**, then **Run anyway**.
 4. Windows asks for administrator permission once, at install, and each time GhostVPN opens (it needs it to start the tunnel). If this PC is already enrolled, it connects when the app opens. If it is a new device, open the one-time `ghostvpn://` invite an admin sent you after installing.
 
 ### Android
 
-1. Download `GhostVPN-1.7.2.apk` in Chrome.
+1. Download `GhostVPN-1.7.3.apk` in Chrome.
 2. If Android asks, allow installs from the browser.
-3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: GhostVPN 1.4 and later are signed with GhostVPN's own release key, so 1.7.2 installs over 1.6.0, 1.5.0 and 1.4.0, and later updates install over it (Settings, Updates).
+3. Open the APK and install it. If Android says the app conflicts with an existing package, uninstall the older GhostVPN first: GhostVPN 1.4 and later are signed with GhostVPN's own release key, so 1.7.3 installs over 1.6.0, 1.5.0 and 1.4.0, and later updates install over it (Settings, Updates).
 4. Open GhostVPN. If this phone is already enrolled, it connects. If it is a new device, open the one-time `ghostvpn://` invite an admin sent you. Android asks for VPN permission once: tap OK. No separate WireGuard app.
 
 ### Server
@@ -291,7 +291,7 @@ wg-easy only reads the public host the first time it creates its database. If th
 
 ## 4. Add a friend
 
-New devices no longer auto-enrol from the public apps. Create a one-time invite on the server and send it privately.
+Official builds enrol by themselves the first time they open, using the group access code baked in at build time (`GHOSTVPN_GROUP_CODE`, read from your private build config, never committed; the repo has a placeholder). The code allows up to 25 devices by default. To close the door, revoke the group (`ghostvpn-invite.sh group list`) and rebuild with a new code. One-time invites below are an optional extra for people on a build without the code.
 
 On the server:
 
@@ -313,7 +313,7 @@ You can also add someone by hand in the dashboard and send them the QR or the `.
 
 ## 5. Windows app
 
-Download [GhostVPN-Setup-1.7.2.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.7.2.exe) from the release. Nothing else needs installing. If this PC is new to GhostVPN, open the admin invite after installing.
+Download [GhostVPN-Setup-1.7.3.exe](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-Setup-1.7.3.exe) from the release. Nothing else needs installing. If this PC is new to GhostVPN, open the admin invite after installing.
 
 Windows will say the publisher is unknown. More info → Run anyway. That goes away only if you later sign the build. The installer is unsigned on purpose, so CI does not need a certificate.
 
@@ -342,7 +342,7 @@ npm run pack:win
 
 ## 6. Android app
 
-Download [GhostVPN-1.7.2.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.7.2.apk), copy it to the phone and open it. Allow install from this source if Android asks. If this phone is new to GhostVPN, open the admin invite after installing.
+Download [GhostVPN-1.7.3.apk](https://github.com/GhostFaceModz/GhostVPN/releases/latest/download/GhostVPN-1.7.3.apk), copy it to the phone and open it. Allow install from this source if Android asks. If this phone is new to GhostVPN, open the admin invite after installing.
 
 The phone app is Kotlin and Jetpack Compose. It uses `com.wireguard.android:tunnel` (the official userspace WireGuard library) and `VpnService`. You do not install the WireGuard app separately.
 

@@ -300,7 +300,7 @@ abstract class ShotsBase(private val width: String) {
 
     @Test fun inviteFriend() = shot("android-invite-friend", connected.copy(deviceAdmin = false, adminUnlocked = false), Tab.Invite)
 
-    @Test fun join() = shot("android-join", connected.copy(phase = Phase.Idle, hasProfile = false, pingMs = null, downBps = 0, upBps = 0, connectedAt = 0, ipHidden = null, dnsHidden = null, history = emptyList(), setupError = "Ask a friend for a GhostVPN invite link, then tap it or paste it below."), Tab.Home)
+    @Test fun join() = shot("android-join", connected.copy(phase = Phase.Idle, hasProfile = false, pingMs = null, downBps = 0, upBps = 0, connectedAt = 0, ipHidden = null, dnsHidden = null, history = emptyList(), setupError = "This version of GhostVPN can't join the server any more. Download the latest GhostVPN from the Releases page, then open it."), Tab.Home)
 
     @Test fun settings() = shot("android-settings", connected, Tab.Settings)
 

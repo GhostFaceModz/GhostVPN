@@ -440,3 +440,10 @@ button.rippling::after { animation: ripple 0.62s cubic-bezier(0.2, 0.7, 0.2, 1);
 .join-card .muted { margin: 4px 0 0; font-size: 13.5px; }
 .orb:not(:disabled):hover { transform: none; }
 .orb:not(:disabled):active { transform: scale(0.93); }
+
+/* 1.7.3: rail labels always visible so Tools (wrench) and the other pages are easy to find */
+.dock-btn { height: 62px; gap: 1px; }
+.dock-btn.active { height: 62px; }
+.dock-label { max-height: 14px; opacity: 0.82; font-size: 10px; letter-spacing: 0.01em; }
+.dock-btn.active .dock-label { opacity: 1; }
+.dock-btn.active .dock-icon { transform: scale(1.06); }

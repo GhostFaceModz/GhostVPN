@@ -396,7 +396,7 @@ class GhostViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun friendlyError(error: Throwable, fallback: String): String = when (error) {
         is InviteException ->
-            if (error.message?.contains("no longer accepted") == true) "Ask a friend for a GhostVPN invite link, then tap it or paste it below."
+            if (error.message?.contains("no longer accepted") == true) "This version of GhostVPN can't join the server any more. Download the latest GhostVPN from the Releases page, then open it."
             else error.message ?: fallback
         is javax.net.ssl.SSLException, is java.security.cert.CertificateException ->
             "GhostVPN couldn't verify the server's identity, so it stopped. Don't continue; update the app."

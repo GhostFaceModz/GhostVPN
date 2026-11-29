@@ -376,7 +376,7 @@ private fun HomeHero(state: UiState, actions: GhostActions, reducedMotion: Boole
                 label = "connect-label",
             ) { text -> T(text, 17.sp, labelColor, FontWeight.SemiBold) }
         }
-        if (!state.hasProfile && !state.enrolling) {
+        if (!state.hasProfile && !state.enrolling && state.setupError != null) {
             Spacer(Modifier.height(14.dp))
             JoinCard(state, actions)
         }
@@ -388,7 +388,7 @@ private fun HomeHero(state: UiState, actions: GhostActions, reducedMotion: Boole
 fun JoinCard(state: UiState, actions: GhostActions) {
     var text by rememberSaveable { mutableStateOf("") }
     Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().glass(18.dp).padding(16.dp)) {
-        T("Have an invite?", 16.sp, Ghost.Cream, FontWeight.SemiBold)
+        T("Have an invite link?", 16.sp, Ghost.Cream, FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         T("Tap the link your friend sent and GhostVPN joins by itself. Or paste it here.", 13.sp, Ghost.Mute)
         Spacer(Modifier.height(10.dp))
